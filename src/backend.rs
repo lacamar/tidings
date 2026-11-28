@@ -56,6 +56,17 @@ static QUOTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"["“](<q\b[^>]*>)|(</q>)["”]"#).unwrap());
 static HTTP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https?://\S+$").unwrap());
 
+fn as_html(body: &str) -> String {
+    if HAS_TAG.is_match(body) {
+        web::sanitize(body)
+    } else {
+        format!(
+            "<p style=\"white-space:pre-line\">{}</p>",
+            URL.replace_all(&escape(body), "<a href=\"$0\">$0</a>")
+        )
+    }
+}
+
 /// Taken by `start` once the UI is up.
 pub static LISTENER: Mutex<Option<std::os::unix::net::UnixListener>> = Mutex::new(None);
 
@@ -1021,7 +1032,7 @@ impl App {
             (Some(full), _) if !full.is_empty() => {
                 body = full.clone();
                 if !plain(&a.content).is_empty() {
-                    extra = format!("<div class=\"source\">{}</div>", a.content);
+                    extra = format!("<div class=\"source\">{}</div>", as_html(&a.content));
                 }
             }
             (None, Some(link))
@@ -1035,12 +1046,7 @@ impl App {
         if self.extracting.contains(&iid) {
             extra = "<p class=\"meta loading\">Fetching full article…</p>".into();
         }
-        if !HAS_TAG.is_match(&body) {
-            body = format!(
-                "<p style=\"white-space:pre-line\">{}</p>",
-                URL.replace_all(&escape(&body), "<a href=\"$0\">$0</a>")
-            );
-        }
+        let body = as_html(&body);
         let body = QUOTE.replace_all(&body, "${1}${2}");
         let mins = (plain(&body).split(' ').filter(|w| !w.is_empty()).count() as f64 / 230.0)
             .round_ties_even() as i64;
@@ -1621,5 +1627,25 @@ impl App {
             Ok(()) => self.say(&format!("Saved {}", base_name(path))),
             Err(e) => eprintln!("export {}: {e}", path.display()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_html;
+
+    #[test]
+    fn as_html_strips_script_from_tagged_text() {
+        let html = as_html("hi <script>alert(1)</script><b>x</b>");
+        assert!(!html.contains("<script"));
+        assert!(html.contains("<b>x</b>"));
+    }
+
+    #[test]
+    fn as_html_escapes_plain_text() {
+        assert_eq!(
+            as_html("a & b https://x.y"),
+            "<p style=\"white-space:pre-line\">a &amp; b <a href=\"https://x.y\">https://x.y</a></p>"
+        );
     }
 }
