@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, BufReader};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, LazyLock, Mutex, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use cxx_qt::{CxxQtThread, CxxQtType, Threading};
@@ -122,8 +123,11 @@ impl Pool {
         for _ in 0..n {
             let rx = rx.clone();
             std::thread::spawn(move || {
-                while let Ok(job) = rx.lock().unwrap().recv() {
-                    job();
+                loop {
+                    let Ok(job) = rx.lock().unwrap_or_else(PoisonError::into_inner).recv() else {
+                        break;
+                    };
+                    let _ = catch_unwind(AssertUnwindSafe(job));
                 }
             });
         }
@@ -1619,7 +1623,39 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::{Duration, Pool, mpsc};
     use crate::web::as_html;
+
+    #[test]
+    fn pool_runs_jobs_concurrently() {
+        let pool = Pool::new(2);
+        let (go, wait) = mpsc::channel();
+        let (seen, result) = mpsc::channel();
+        pool.0
+            .send(Box::new(move || {
+                let _ = seen.send(wait.recv_timeout(Duration::from_secs(5)).is_ok());
+            }))
+            .unwrap();
+        pool.0
+            .send(Box::new(move || {
+                let _ = go.send(());
+            }))
+            .unwrap();
+        assert!(result.recv_timeout(Duration::from_secs(10)).unwrap());
+    }
+
+    #[test]
+    fn pool_survives_panicking_job() {
+        let pool = Pool::new(1);
+        let (ran, result) = mpsc::channel();
+        pool.0.send(Box::new(|| panic!("job failed"))).unwrap();
+        pool.0
+            .send(Box::new(move || {
+                let _ = ran.send(());
+            }))
+            .unwrap();
+        assert!(result.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
 
     #[test]
     fn as_html_strips_script_from_tagged_text() {
