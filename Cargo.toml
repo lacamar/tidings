@@ -1,6 +1,6 @@
 [package]
 name = "tidings"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -17,7 +17,6 @@ mediatype = "0.21"
 feed-rs = "2"
 htmlize = { version = "1", features = ["unescape"] }
 kuchikiki = "0.8"
-ksni = { version = "0.3.7", default-features = false, features = ["blocking", "async-io"] }
 regex = "1"
 roxmltree = "0.20"
 rusqlite = { version = "0.37", features = ["bundled", "functions"] }
