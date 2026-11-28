@@ -5,6 +5,7 @@ use regex::Regex;
 static TAGS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)<script\b.*?</script>|<style\b.*?</style>|<[^>]*(?:>|$)").unwrap()
 });
+static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://[^\s<]+").unwrap());
 static TRACKING: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:utm_|fbclid$|gclid$|mc_|ref$|source$)").unwrap());
 
@@ -22,6 +23,14 @@ pub fn thin(content: &str) -> bool {
 
 pub fn escape(s: &str) -> String {
     htmlize::escape_attribute(s).into_owned()
+}
+
+pub fn text_html(s: &str) -> String {
+    format!(
+        "<p>{}</p>",
+        URL.replace_all(&escape(s), "<a href=\"$0\">$0</a>")
+            .replace('\n', "<br>")
+    )
 }
 
 /// Python's `urlparse` split: (netloc, path, query), with `;params` cut from the path.

@@ -5,7 +5,7 @@ use feed_rs::model::{Entry, Feed};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params};
 
-use crate::text::norm_link;
+use crate::text::{norm_link, text_html};
 use crate::web::{sanitize, urljoin};
 
 pub const KEEP_DAYS: i64 = 60;
@@ -169,7 +169,7 @@ fn content_of(e: &Entry) -> String {
         return if html(&c.content_type) {
             sanitize(body)
         } else {
-            body.clone()
+            text_html(body)
         };
     }
     e.summary
@@ -178,7 +178,7 @@ fn content_of(e: &Entry) -> String {
             if html(&s.content_type) {
                 sanitize(&s.content)
             } else {
-                s.content.clone()
+                text_html(&s.content)
             }
         })
         .unwrap_or_default()
@@ -296,6 +296,20 @@ mod tests {
         )
         .unwrap();
         db.last_insert_rowid()
+    }
+
+    #[test]
+    fn escapes_plain_text_content() {
+        let atom = r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>T</title>
+<entry><id>a</id><title>A</title><content type="text">&lt;script&gt;alert(1)&lt;/script&gt;
+x</content></entry></feed>"#;
+        let db = mem();
+        let fid = add(&db, "u", None);
+        store(&db, fid, &feed(atom)).unwrap();
+        let content: String = db
+            .query_row("select content from items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(content, "<p>&lt;script&gt;alert(1)&lt;/script&gt;<br>x</p>");
     }
 
     #[test]

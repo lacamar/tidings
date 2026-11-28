@@ -19,7 +19,7 @@ use crate::bus::{Bus, Setting, Signal};
 use crate::db::{self, Fetch, KEEP_DAYS, Rule, Rules, now};
 use crate::models::{Row, id, to_qvariant};
 use crate::shim::{self, Fmt, fmt};
-use crate::text::{capitalize, escape, plain, read_opml, summary, thin, write_opml};
+use crate::text::{capitalize, escape, plain, read_opml, summary, text_html, thin, write_opml};
 use crate::web::{self, urljoin};
 
 const REFRESH: Duration = Duration::from_secs(30 * 60);
@@ -51,7 +51,6 @@ td,th{padding:.3em .6em;border:1px solid rgba(127,127,127,.25)}
 "#;
 
 static HAS_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?[a-z][^>]*>").unwrap());
-static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://[^\s<]+").unwrap());
 static QUOTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"["“](<q\b[^>]*>)|(</q>)["”]"#).unwrap());
 static HTTP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https?://\S+$").unwrap());
@@ -60,10 +59,7 @@ fn as_html(body: &str) -> String {
     if HAS_TAG.is_match(body) {
         web::sanitize(body)
     } else {
-        format!(
-            "<p style=\"white-space:pre-line\">{}</p>",
-            URL.replace_all(&escape(body), "<a href=\"$0\">$0</a>")
-        )
+        text_html(body)
     }
 }
 
@@ -1645,7 +1641,7 @@ mod tests {
     fn as_html_escapes_plain_text() {
         assert_eq!(
             as_html("a & b https://x.y"),
-            "<p style=\"white-space:pre-line\">a &amp; b <a href=\"https://x.y\">https://x.y</a></p>"
+            "<p>a &amp; b <a href=\"https://x.y\">https://x.y</a></p>"
         );
     }
 }
