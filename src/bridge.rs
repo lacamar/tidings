@@ -303,6 +303,14 @@ pub mod qobject {
         #[cxx_name = "setStarred"]
         fn set_starred(self: Pin<&mut App>, iid: i32, on: bool);
         #[qinvokable]
+        fn highlight(self: Pin<&mut App>, iid: i32, quote: QString, note: QString);
+        #[qinvokable]
+        #[cxx_name = "setNote"]
+        fn set_note(self: Pin<&mut App>, hid: i32, note: QString);
+        #[qinvokable]
+        #[cxx_name = "removeHighlight"]
+        fn remove_highlight(self: Pin<&mut App>, hid: i32);
+        #[qinvokable]
         #[cxx_name = "setWeb"]
         fn set_web(self: Pin<&mut App>, fid: i32, on: bool);
         #[qinvokable]

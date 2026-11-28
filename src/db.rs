@@ -68,7 +68,9 @@ pub fn open_db(path: &str, rules: Rules) -> rusqlite::Result<Connection> {
             read integer default 0, unique(feed_id, guid));
         create index if not exists items_published on items(published);
         create table if not exists mutes(id integer primary key, text text, feed_id integer references feeds on delete cascade,
-            title_only integer, expires integer);",
+            title_only integer, expires integer);
+        create table if not exists highlights(id integer primary key, item_id integer references items on delete cascade,
+            quote text, note text);",
     )?;
     for (table, col) in [
         ("feeds", "site text"),
@@ -102,6 +104,13 @@ pub fn open_db(path: &str, rules: Rules) -> rusqlite::Result<Connection> {
         [],
     )?;
     Ok(db)
+}
+
+pub fn prune(db: &Connection, before: i64) -> rusqlite::Result<usize> {
+    db.execute(
+        "delete from items where read and not starred and published < ? and id not in (select item_id from highlights)",
+        [before],
+    )
 }
 
 pub enum Fetch {
@@ -471,6 +480,30 @@ x</content></entry></feed>"#;
             ("big news about the thing", true, 0),
         ];
         assert_eq!(got, want.map(|(t, d, m)| (t.to_owned(), d, m)));
+    }
+
+    #[test]
+    fn prune_keeps_highlighted_items() {
+        let db = mem();
+        let fid = add(&db, "u", None);
+        store(&db, fid, &feed(RSS)).unwrap();
+        db.execute("update items set read = 1, published = 0", [])
+            .unwrap();
+        db.execute(
+            "insert into highlights(item_id, quote) select id, 'x' from items where guid = 'a'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(prune(&db, 1).unwrap(), 1);
+        let left: String = db
+            .query_row("select guid from items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, "a");
+        db.execute("delete from items", []).unwrap();
+        let notes: i64 = db
+            .query_row("select count(*) from highlights", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(notes, 0);
     }
 
     #[test]

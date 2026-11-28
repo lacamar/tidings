@@ -99,6 +99,15 @@ ApplicationWindow {
             scrollBy({ top: ${down ? 1 : -1} * innerHeight * 0.85, behavior: "smooth" }) })()`,
             end => { if (end) step(1) })
     }
+    function highlight(text, note) {
+        app.highlight(cur.id, text, note)
+        cur = Object.assign({}, cur, { starred: 1 })
+        rerender()
+    }
+    function rerender() {
+        const v = reader, id = cur.id, link = cur.link
+        v.runJavaScript("scrollY", y => { v.keepY = y; v.loadHtml(app.article(id), base(link)) })
+    }
     function scroll(f) { reader.runJavaScript(`scrollBy({ top: ${f} * innerHeight, behavior: "smooth" })`) }
     function applyTheme() {
         if (cur && !cur.web)
@@ -1074,14 +1083,19 @@ ApplicationWindow {
     Pop {
         id: readerMenu
         property var at: ({})
+        function show(a) { at = a; popup() }
         Entry { text: "Copy"; visible: !!readerMenu.at.text; onTriggered: reader.triggerWebAction(WebEngineView.Copy) }
+        Entry { text: "Highlight"; visible: !!readerMenu.at.text && !win.cur.web; onTriggered: win.highlight(readerMenu.at.text, "") }
+        Entry { text: "Highlight with Note…"; visible: !!readerMenu.at.text && !win.cur.web; onTriggered: noteDialog.openFor(0, readerMenu.at.text, "") }
+        Entry { text: "Edit Note…"; visible: !!readerMenu.at.mark; onTriggered: noteDialog.openFor(readerMenu.at.mark, "", readerMenu.at.note) }
+        Entry { text: "Remove Highlight"; visible: !!readerMenu.at.mark; onTriggered: { app.removeHighlight(readerMenu.at.mark); win.rerender() } }
         Entry { text: "Mute “" + (readerMenu.at.text || "").trim().slice(0, 24) + "”…"; visible: !!readerMenu.at.text && readerMenu.at.text.length < 60; onTriggered: muteDialog.openFor(readerMenu.at.text.trim(), {}) }
         Entry { text: "Open Link"; visible: !!readerMenu.at.link; onTriggered: Qt.openUrlExternally(readerMenu.at.link) }
         Entry { text: "Copy Link"; visible: !!readerMenu.at.link; onTriggered: app.copy(readerMenu.at.link) }
         Entry { text: "Open Image"; visible: !!readerMenu.at.image; onTriggered: Qt.openUrlExternally(readerMenu.at.image) }
         Entry { text: "Copy Image"; visible: !!readerMenu.at.image; onTriggered: reader.triggerWebAction(WebEngineView.CopyImageToClipboard) }
         Entry { text: "Save Image"; visible: !!readerMenu.at.image; onTriggered: reader.triggerWebAction(WebEngineView.DownloadImageToDisk) }
-        Sep { visible: !!(readerMenu.at.text || readerMenu.at.link || readerMenu.at.image) }
+        Sep { visible: !!(readerMenu.at.text || readerMenu.at.link || readerMenu.at.image || readerMenu.at.mark) }
         Entry { text: "Back"; visible: reader.canGoBack && win.cur && win.cur.web; onTriggered: reader.goBack() }
         Entry { text: "Open Article in Browser"; onTriggered: Qt.openUrlExternally(win.cur.link) }
         Entry { text: "Copy Article Link"; onTriggered: app.copy(win.cur.link) }
@@ -1118,7 +1132,13 @@ ApplicationWindow {
             }
         }
         onNewWindowRequested: req => Qt.openUrlExternally(req.requestedUrl)
-        onLoadingChanged: info => { if (info.status === WebEngineView.LoadSucceededStatus && app.query) view.findText(app.query) }
+        property real keepY
+        onLoadingChanged: info => {
+            if (info.status !== WebEngineView.LoadSucceededStatus) return
+            if (app.query) view.findText(app.query)
+            if (view.keepY) view.runJavaScript(`scrollTo(0, ${view.keepY})`)
+            view.keepY = 0
+        }
         Timer {
             interval: 5000
             repeat: true
@@ -1142,9 +1162,11 @@ ApplicationWindow {
         onLinkHovered: url => { if (visible) hoverUrl.text = url }
         onContextMenuRequested: req => {
             req.accepted = true
-            readerMenu.at = { text: req.selectedText, link: req.linkUrl.toString(),
-                              image: req.mediaType === ContextMenuRequest.MediaTypeImage ? req.mediaUrl.toString() : "" }
-            readerMenu.popup()
+            const at = { text: req.selectedText, link: req.linkUrl.toString(),
+                         image: req.mediaType === ContextMenuRequest.MediaTypeImage ? req.mediaUrl.toString() : "" }
+            if (view.item.web) return readerMenu.show(at)
+            view.runJavaScript("self.hl ? [+hl.dataset.h, hl.title] : [0, '']",
+                               h => readerMenu.show(Object.assign(at, { mark: h[0], note: h[1] })))
         }
     }
 
@@ -1232,6 +1254,41 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 PillButton { text: "Cancel"; onClicked: renameDialog.close() }
                 PillButton { primary: true; text: "Rename"; onClicked: renameDialog.submit() }
+            }
+        }
+    }
+
+    Sheet {
+        id: noteDialog
+        property int hid
+        property string quote
+        function openFor(h, q, n) { hid = h; quote = q; note.text = n; open() }
+        function submit() {
+            close()
+            if (!hid) return win.highlight(quote, note.text)
+            app.setNote(hid, note.text)
+            win.rerender()
+        }
+        onOpened: note.forceActiveFocus()
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 14
+            Label { text: noteDialog.hid ? "Edit Note" : "Highlight with Note"; font.pixelSize: 18; font.weight: Font.Bold }
+            Label {
+                Layout.fillWidth: true
+                visible: !!noteDialog.quote
+                text: "“" + noteDialog.quote.trim() + "”"
+                color: win.sub
+                wrapMode: Text.Wrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+            }
+            Field { id: note; Layout.fillWidth: true; placeholderText: "Note"; onAccepted: noteDialog.submit() }
+            RowLayout {
+                Layout.topMargin: 4
+                Item { Layout.fillWidth: true }
+                PillButton { text: "Cancel"; onClicked: noteDialog.close() }
+                PillButton { primary: true; text: "Save"; onClicked: noteDialog.submit() }
             }
         }
     }

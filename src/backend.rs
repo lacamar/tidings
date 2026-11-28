@@ -33,6 +33,8 @@ body{font:17px/1.65 var(--font),system-ui,sans-serif;color:var(--fg);max-width:4
 a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:.15em}
 h1{font-size:1.75em;line-height:1.25;margin:0 0 .35em;letter-spacing:-.01em}
 h1 a{color:inherit;text-decoration:none}
+mark{background:rgba(229,165,10,.35);color:inherit;border-radius:2px}
+mark[title]{text-decoration:underline dotted}
 .meta{font-size:.85em;opacity:.6;margin-bottom:2.25em}
 .source{margin-top:3em;padding-top:1em;border-top:1px solid rgba(127,127,127,.25);font-size:.85em;opacity:.7}
 .loading{animation:pulse 1.2s ease-in-out infinite alternate}
@@ -1039,6 +1041,15 @@ impl App {
         }
         let body = as_html(&body);
         let body = QUOTE.replace_all(&body, "${1}${2}");
+        let marks: Vec<web::Highlight> = self
+            .db()
+            .prepare("select id, quote, note from highlights where item_id = ? order by id")
+            .and_then(|mut s| {
+                s.query_map([iid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect()
+            })
+            .unwrap_or_default();
+        let body = web::mark(&body, &marks);
         let mins = (plain(&body).split(' ').filter(|w| !w.is_empty()).count() as f64 / 230.0)
             .round_ties_even() as i64;
         let mut meta: Vec<String> = Vec::new();
@@ -1077,7 +1088,7 @@ impl App {
         };
         QString::from(&format!(
             "<!doctype html><html class=\"{}\" style=\"--accent:{};--fg:{};--font:{}\"><meta charset=\"utf-8\">\
-             <script>history.scrollRestoration=\"manual\"</script><style>{STYLE}</style>\
+             <script>history.scrollRestoration=\"manual\";oncontextmenu=e=>hl=e.target.closest(\"mark[data-h]\")</script><style>{STYLE}</style>\
              <h1><a href=\"{}\">{}</a></h1><div class=\"meta\">{}</div>{player}{body}{extra}",
             if self.dark { "dark" } else { "" },
             s("accent"),
@@ -1205,6 +1216,30 @@ impl App {
 
     pub fn set_starred(self: Pin<&mut Self>, iid: i32, on: bool) {
         self.patch(iid.into(), "starred", on);
+    }
+
+    pub fn highlight(self: Pin<&mut Self>, iid: i32, quote: QString, note: QString) {
+        let quote = Self::text_or_null(&quote);
+        if quote != Sql::Null {
+            let _ = self.db().execute(
+                "insert into highlights(item_id, quote, note) values(?, ?, ?)",
+                params![iid, quote, Self::text_or_null(&note)],
+            );
+            self.patch(iid.into(), "starred", true);
+        }
+    }
+
+    pub fn set_note(self: Pin<&mut Self>, hid: i32, note: QString) {
+        let _ = self.db().execute(
+            "update highlights set note = ? where id = ?",
+            params![Self::text_or_null(&note), hid],
+        );
+    }
+
+    pub fn remove_highlight(self: Pin<&mut Self>, hid: i32) {
+        let _ = self
+            .db()
+            .execute("delete from highlights where id = ?", [hid]);
     }
 
     fn set_feed_col(mut self: Pin<&mut Self>, fid: i32, col: &str, v: Sql) {
@@ -1348,10 +1383,7 @@ impl App {
         }
         self.as_mut().load_mutes(false);
         self.expire_old();
-        let _ = self.db().execute(
-            "delete from items where read and not starred and published < ?",
-            [now() - KEEP_DAYS * 86400],
-        );
+        let _ = db::prune(self.db(), now() - KEEP_DAYS * 86400);
         self.as_mut().busy_changed();
         self.as_mut().prefetch();
         self.as_mut().load_feeds();

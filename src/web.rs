@@ -9,7 +9,7 @@ use regex::Regex;
 use ureq::{Agent, ResponseExt};
 
 use crate::db::Fetch;
-use crate::text::{plain, text_html};
+use crate::text::{escape, plain, text_html};
 
 pub const UA: &str = "Mozilla/5.0 (X11; Linux) Tidings/0.1";
 
@@ -46,6 +46,92 @@ pub fn as_html(body: &str) -> String {
     } else {
         text_html(body)
     }
+}
+
+static SENTINEL: LazyLock<Regex> = LazyLock::new(|| Regex::new("\u{E000}(\\d+)\u{E001}").unwrap());
+
+pub type Highlight = (i64, String, Option<String>);
+
+pub fn mark(html: &str, marks: &[Highlight]) -> String {
+    if marks.is_empty() {
+        return html.to_owned();
+    }
+    let doc = kuchikiki::parse_html().one(html.replace(['\u{E000}', '\u{E001}', '\u{E002}'], ""));
+    let texts: Vec<_> = doc.descendants().text_nodes().collect();
+    let mut flat = String::new();
+    let mut at = Vec::new();
+    for (n, t) in texts.iter().enumerate() {
+        for (b, c) in t
+            .borrow()
+            .char_indices()
+            .filter(|(_, c)| !c.is_whitespace())
+        {
+            flat.push(c);
+            at.extend(std::iter::repeat_n((n, b, b + c.len_utf8()), c.len_utf8()));
+        }
+    }
+    let mut cuts = vec![Vec::new(); texts.len()];
+    for (k, (_, quote, _)) in marks.iter().enumerate() {
+        let q: String = quote.chars().filter(|c| !c.is_whitespace()).collect();
+        let Some(i) = flat.find(&q).filter(|_| !q.is_empty()) else {
+            continue;
+        };
+        let ((first, start, _), (last, _, end)) = (at[i], at[i + q.len() - 1]);
+        let spans: Vec<_> = (first..=last)
+            .map(|n| {
+                let e = if n == last {
+                    end
+                } else {
+                    texts[n].borrow().len()
+                };
+                (n, if n == first { start } else { 0 }, e)
+            })
+            .collect();
+        if spans
+            .iter()
+            .any(|&(n, s, e)| cuts[n].iter().any(|&(cs, ce, _)| s < ce && cs < e))
+        {
+            continue;
+        }
+        for (n, s, e) in spans {
+            cuts[n].push((s, e, k));
+        }
+    }
+    for (t, mut cut) in texts.iter().zip(cuts) {
+        cut.sort_unstable();
+        let mut text = t.borrow_mut();
+        let (mut out, mut done) = (String::new(), 0);
+        for (s, e, k) in cut
+            .into_iter()
+            .filter(|&(s, e, _)| !text[s..e].trim().is_empty())
+        {
+            out += &format!(
+                "{}\u{E000}{k}\u{E001}{}\u{E002}",
+                &text[done..s],
+                &text[s..e]
+            );
+            done = e;
+        }
+        if done > 0 {
+            *text = out + &text[done..];
+        }
+    }
+    let body = doc
+        .select_first("body")
+        .map(|b| {
+            b.as_node()
+                .children()
+                .map(|c| c.to_string())
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    SENTINEL
+        .replace_all(&body, |c: &regex::Captures| {
+            let (id, _, note) = &marks[c[1].parse::<usize>().unwrap_or(0)];
+            let title = note.as_deref().map(|n| format!(" title=\"{}\"", escape(n)));
+            format!("<mark data-h=\"{id}\"{}>", title.unwrap_or_default())
+        })
+        .replace('\u{E002}', "</mark>")
 }
 
 pub fn urljoin(base: &str, rel: &str) -> String {
@@ -381,6 +467,55 @@ pub fn extract(url: &str) -> Result<(String, Option<String>), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hl(id: i64, quote: &str, note: Option<&str>) -> Highlight {
+        (id, quote.into(), note.map(Into::into))
+    }
+
+    #[test]
+    fn marks_highlight_across_elements() {
+        assert_eq!(
+            mark(
+                "<p>Hello <b>big</b> world</p><p>next</p>",
+                &[hl(3, "lo big\nwo", None)]
+            ),
+            "<p>Hel<mark data-h=\"3\">lo </mark><b><mark data-h=\"3\">big</mark></b><mark data-h=\"3\"> wo</mark>rld</p><p>next</p>"
+        );
+    }
+
+    #[test]
+    fn marks_note_as_escaped_title() {
+        assert_eq!(
+            mark("<p>a &amp; b</p>", &[hl(1, "a & b", Some("\"x\" <y>"))]),
+            "<p><mark data-h=\"1\" title=\"&quot;x&quot; &lt;y&gt;\">a &amp; b</mark></p>"
+        );
+    }
+
+    #[test]
+    fn skips_missing_and_overlapping_highlights() {
+        let html = "<p>one two three</p>";
+        assert_eq!(mark(html, &[]), html);
+        assert_eq!(mark(html, &[hl(1, "four", None)]), html);
+        assert_eq!(
+            mark(
+                html,
+                &[
+                    hl(1, "two", None),
+                    hl(2, "one two", None),
+                    hl(3, "three", None)
+                ]
+            ),
+            "<p>one <mark data-h=\"1\">two</mark> <mark data-h=\"3\">three</mark></p>"
+        );
+    }
+
+    #[test]
+    fn ignores_forged_markers() {
+        assert_eq!(
+            mark("<p>\u{E000}0\u{E001}x\u{E002}</p>", &[hl(1, "zz", None)]),
+            "<p>0x</p>"
+        );
+    }
 
     #[test]
     fn finds_links() {
