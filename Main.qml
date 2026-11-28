@@ -1461,7 +1461,7 @@ ApplicationWindow {
                 Repeater {
                     model: ["J / K  ↓ / ↑", "Next / previous article", "N", "Next unread article", "L / H", "Next / previous feed",
                             "G G / Shift+G", "First / last article", "Space", "Scroll, then next article", "Ctrl+D / U", "Scroll half a page", "U", "Show unread only", "S", "Save for later", "M", "Mark read / unread", "O", "Open in browser",
-                            "F", "Full text on / off", "C", "Copy link", "/", "Search", "Ctrl+N", "Add feed", "R", "Refresh",
+                            "F", "Full text on / off", "D", "Changes on / off", "C", "Copy link", "/", "Search", "Ctrl+N", "Add feed", "R", "Refresh",
                             "Shift+A", "Mark all as read", "Menu", "Article actions", "Ctrl+= / −", "Zoom article"]
                     delegate: Label {
                         required property var modelData

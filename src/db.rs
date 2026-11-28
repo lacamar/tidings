@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, RwLock};
 
 use fancy_regex::Regex as FancyRegex;
@@ -210,7 +211,6 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
     else {
         return Ok(Vec::new());
     };
-    // pruned items must not come back as unread; a new feed still gets a taste of its backlog
     let seen = db
         .query_row("select fetched from feeds where id = ?", [feed_id], |r| {
             r.get::<_, Option<i64>>(0)
@@ -224,6 +224,7 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
         params![feed.title.as_ref().map(|t| &t.content), link_of(&feed.links), etag, modified, now, feed_id],
     )?;
     let mut new = Vec::new();
+    let mut guids = HashSet::new();
     for (n, e) in feed.entries.iter().enumerate() {
         let content = content_of(e);
         let t = e.published.or(e.updated).map(|t| t.timestamp());
@@ -241,6 +242,9 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
             .or(link)
             .or(title)
             .unwrap_or(&content);
+        if !guids.insert(guid.to_owned()) {
+            continue;
+        }
         let pub_ = t.unwrap_or(now);
         let (media, media_type) = media_of(e);
         let inserted = tx.execute(
@@ -262,7 +266,8 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
         if inserted == 0 {
             tx.execute(
                 "update items set prev = coalesce(prev, content), content = ?3, title = ?4,
-                 full = case full when '' then '' end, muted = muted(feed_id, ?4, ?3)
+                 full = case when full = '' or starred or id in (select item_id from highlights) then full end,
+                 muted = muted(feed_id, ?4, ?3)
                  where feed_id = ?1 and guid = ?2 and plain(content) != plain(?3)",
                 params![feed_id, guid, content, title.unwrap_or("Untitled")],
             )?;
@@ -271,7 +276,6 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
         let i = tx.last_insert_rowid();
         let nl = link.and_then(norm_link);
         let title = title.unwrap_or("");
-        // ponytail: exact link or 4+-word title within 3 days; fuzzy title match if near-dupes slip through
         let dup: Option<i64> = tx
             .query_row(
                 "select id from items where id != ? and (nlink = ? or (? and title = ? collate nocase and abs(published - ?) < 259200))
@@ -439,8 +443,35 @@ x</content></entry></feed>"#;
                 Some(String::new())
             )
         );
-        store(&db, fid, &feed(&v2.replace("Hello ", "Hey "))).unwrap();
-        assert_eq!(row("a").2, Some(first));
+        db.execute("update items set full = 'x'", []).unwrap();
+        db.execute("update items set starred = 1 where guid = 'a'", [])
+            .unwrap();
+        db.execute(
+            "insert into highlights(item_id, quote) select id, 'n' from items where guid = 'b'",
+            [],
+        )
+        .unwrap();
+        let v3 = v2.replace("Hello ", "Hey ").replace(">new<", ">newer<");
+        store(&db, fid, &feed(&v3)).unwrap();
+        assert_eq!((row("a").2, row("a").3), (Some(first), Some("x".into())));
+        assert_eq!(row("b").3, Some("x".into()));
+    }
+
+    #[test]
+    fn repeated_guid_in_one_fetch_is_not_an_update() {
+        let db = mem();
+        let fid = add(&db, "u", None);
+        let twice = RSS.replace("<guid>b</guid>", "<guid>a</guid>");
+        store(&db, fid, &feed(&twice)).unwrap();
+        store(&db, fid, &feed(&twice)).unwrap();
+        let rows: Vec<(String, Option<String>)> = db
+            .prepare("select title, prev from items")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows, vec![("One".into(), None)]);
     }
 
     #[test]

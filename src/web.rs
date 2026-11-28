@@ -140,7 +140,8 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>|[^<\s]+\s*
 
 pub fn diff(old: &str, new: &str) -> String {
     let tokens = |s| TOKEN.find_iter(s).map(|m| m.as_str()).collect::<Vec<_>>();
-    let (a, b) = (tokens(old), tokens(new));
+    let (old, new) = (as_html(old), as_html(new));
+    let (a, b) = (tokens(&old), tokens(&new));
     let same = |x: &str, y: &str| x.trim_end() == y.trim_end();
     let pre = a.iter().zip(&b).take_while(|(x, y)| same(x, y)).count();
     let suf = a[pre..]
@@ -603,7 +604,8 @@ mod tests {
         );
         assert_eq!(diff("<p>same</p>", "<p>same</p>"), "<p>same</p>");
         assert_eq!(diff("", "<p>new</p>"), "<p><ins>new</ins></p>");
-        assert_eq!(diff("<p>gone</p>", ""), "<del>gone</del>");
+        assert_eq!(diff("<p>gone</p>", ""), "<p><del>gone</del></p>");
+        assert_eq!(diff("a\nb", "a\nc"), "<p>a<br><del>b</del><ins>c</ins></p>");
     }
 
     #[test]

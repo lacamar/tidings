@@ -32,6 +32,7 @@ function marks(h){return document.querySelectorAll(h?`mark[data-h="${h}"]`:"mark
 function probe(){return[hl?+hl.dataset.h:0,hl?hl.title:"",pick()]}
 function pick(){const s=getSelection(),r=s.rangeCount&&s.getRangeAt(0),m=document.querySelector("main"),q=r&&r.toString().trim();
 if(!q)return null;if(!m.contains(r.commonAncestorContainer))return"Only article text can be highlighted";
+if(m.matches(".changes"))return"Hide changes to highlight";
 if([...marks()].some(k=>r.intersectsNode(k)))return"Already highlighted";
 const p=document.createRange();p.setStart(m,0);p.setEnd(r.startContainer,r.startOffset);rg=r.cloneRange();
 return[[...p.toString().replace(/\s/g,"")].length,q]}
@@ -1047,12 +1048,9 @@ impl App {
             self.as_mut().patch(iid, "read", true);
         }
         let (mut body, mut extra) = (a.content.clone(), String::new());
+        let changes = self.changes == iid && a.prev.is_some();
         match (&a.full, &a.link) {
-            _ if self.changes == iid
-                && let Some(prev) = &a.prev =>
-            {
-                body = web::diff(prev, &a.content);
-            }
+            _ if changes => body = web::diff(a.prev.as_deref().unwrap_or_default(), &a.content),
             (Some(full), _) if !full.is_empty() => {
                 body = full.clone();
                 if !plain(&a.content).is_empty() {
@@ -1121,7 +1119,7 @@ impl App {
         QString::from(&format!(
             "<!doctype html><html class=\"{}\" style=\"--accent:{};--fg:{};--font:{}\"><meta charset=\"utf-8\">\
              <script>{SCRIPT}</script><style>{STYLE}</style>\
-             <h1><a href=\"{}\">{}</a></h1><div class=\"meta\">{}</div>{player}<main>{body}</main>{extra}",
+             <h1><a href=\"{}\">{}</a></h1><div class=\"meta\">{}</div>{player}<main class=\"{}\">{body}</main>{extra}",
             if self.dark { "dark" } else { "" },
             s("accent"),
             s("fg"),
@@ -1129,6 +1127,7 @@ impl App {
             escape(a.link.as_deref().unwrap_or("")),
             escape(&plain(&a.title)),
             escape(&meta.join(" · ")),
+            if changes { "changes" } else { "" },
         ))
     }
 
