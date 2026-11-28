@@ -217,10 +217,7 @@ fn request(
     limit: u64,
     headers: &[(&str, &str)],
 ) -> Result<(u16, Page, Option<String>, Option<String>), String> {
-    let mut req = AGENT.get(url);
-    if let Some(cookie) = consent_cookie(url) {
-        req = req.header("Cookie", cookie);
-    }
+    let mut req = prepare(url);
     for (k, v) in headers {
         req = req.header(*k, *v);
     }
@@ -366,11 +363,16 @@ fn host(u: &url::Url) -> &str {
     h.strip_prefix("www.").unwrap_or(h)
 }
 
-fn consent_cookie(url: &str) -> Option<&'static str> {
-    url::Url::parse(url)
-        .ok()
-        .filter(|u| matches!(host(u), "youtube.com" | "m.youtube.com"))
-        .map(|_| "SOCS=CAI")
+fn prepare(url: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+    match url::Url::parse(url) {
+        Ok(u) if matches!(host(&u), "youtube.com" | "m.youtube.com") => AGENT
+            .get(format!(
+                "https://www.youtube.com{}",
+                &u[url::Position::BeforePath..]
+            ))
+            .header("Cookie", "SOCS=CAI"),
+        _ => AGENT.get(url),
+    }
 }
 
 fn site_feed(url: &str) -> Option<String> {
@@ -388,13 +390,21 @@ fn site_feed(url: &str) -> Option<String> {
         ),
         ("youtube.com" | "m.youtube.com", _) => return None,
         (h, _) if h == "reddit.com" || h.ends_with(".reddit.com") => {
-            format!("{origin}{}/.rss", u.path().trim_end_matches('/'))
+            format!(
+                "{origin}{}/.rss{}",
+                u.path().trim_end_matches('/'),
+                &u[url::Position::AfterPath..url::Position::AfterQuery]
+            )
         }
         ("github.com", [user]) => format!("https://github.com/{user}.atom"),
         ("github.com", [owner, repo, ..]) => {
             format!("https://github.com/{owner}/{repo}/releases.atom")
         }
         ("bsky.app", ["profile", who, ..]) => format!("https://bsky.app/profile/{who}/rss"),
+        ("medium.com", ["tag", tag, ..]) => format!("https://medium.com/feed/tag/{tag}"),
+        ("medium.com", [publication, "tagged", tag, ..]) => {
+            format!("https://medium.com/feed/{publication}/tagged/{tag}")
+        }
         ("medium.com", [first, ..]) => format!("https://medium.com/feed/{first}"),
         (_, [at]) if at.starts_with('@') => format!("{origin}/{at}.rss"),
         (_, ["tags", tag]) => format!("{origin}/tags/{tag}.rss"),
@@ -409,13 +419,13 @@ pub fn discover(url: &str) -> Result<(String, Fetch), String> {
     } else {
         format!("https://{url}")
     };
+    if let Some(f) = fetch_as_feed(&url) {
+        return Ok((url, f));
+    }
     if let Some(feed) = site_feed(&url)
         && let Some(f) = fetch_as_feed(&feed)
     {
         return Ok((feed, f));
-    }
-    if let Some(f) = fetch_as_feed(&url) {
-        return Ok((url, f));
     }
     let (base, text) =
         page(&url, 2_000_000).map_err(|e| format!("Couldn't load that address ({e})"))?;
@@ -684,6 +694,10 @@ mod tests {
                 "https://www.reddit.com/r/rust/.rss".into(),
             ),
             (
+                "https://www.reddit.com/search/?q=rust&sort=new#top",
+                "https://www.reddit.com/search/.rss?q=rust&sort=new".into(),
+            ),
+            (
                 "https://old.reddit.com/user/bob",
                 "https://old.reddit.com/user/bob/.rss".into(),
             ),
@@ -702,6 +716,14 @@ mod tests {
             (
                 "https://medium.com/@ev/a-post-1",
                 "https://medium.com/feed/@ev".into(),
+            ),
+            (
+                "https://medium.com/tag/rust/recommended",
+                "https://medium.com/feed/tag/rust".into(),
+            ),
+            (
+                "https://medium.com/better-programming/tagged/rust",
+                "https://medium.com/feed/better-programming/tagged/rust".into(),
             ),
             (
                 "https://mastodon.social/@Gargron",
@@ -730,16 +752,58 @@ mod tests {
     }
 
     #[test]
-    fn passes_youtube_consent_wall() {
-        assert_eq!(
-            consent_cookie("https://www.youtube.com/@h"),
-            Some("SOCS=CAI")
-        );
-        assert_eq!(
-            consent_cookie("https://m.youtube.com/watch?v=x"),
-            Some("SOCS=CAI")
-        );
-        assert_eq!(consent_cookie("https://example.com/youtube.com"), None);
+    fn asks_youtube_www_with_consent_cookie() {
+        for page in [
+            "https://youtube.com/@h?x=1",
+            "https://m.youtube.com/@h?x=1",
+            "http://www.youtube.com/@h?x=1",
+        ] {
+            let req = prepare(page);
+            assert_eq!(
+                req.uri_ref().unwrap(),
+                "https://www.youtube.com/@h?x=1",
+                "{page}"
+            );
+            assert_eq!(req.headers_ref().unwrap()["cookie"], "SOCS=CAI", "{page}");
+        }
+        let req = prepare("https://example.com/youtube.com");
+        assert_eq!(req.uri_ref().unwrap(), "https://example.com/youtube.com");
+        assert!(req.headers_ref().unwrap().get("cookie").is_none());
+    }
+
+    fn serve() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut req = std::io::BufReader::new(&stream);
+                let mut head = String::new();
+                while std::io::BufRead::read_line(&mut req, &mut head).is_ok_and(|n| n > 2) {}
+                let feed = head.split(' ').nth(1).is_some_and(|p| p.ends_with(".rss"));
+                let body = if feed {
+                    r#"<rss version="2.0"><channel><title>t</title></channel></rss>"#
+                } else {
+                    "<p>page</p>"
+                };
+                let _ = std::io::Write::write_all(
+                    &mut &stream,
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        site
+    }
+
+    #[test]
+    fn tries_pasted_url_before_site_rules() {
+        let site = serve();
+        let found = |page: &str| discover(&format!("{site}{page}")).map(|(url, _)| url);
+        assert_eq!(found("/tags/rust.rss"), Ok(format!("{site}/tags/rust.rss")));
+        assert_eq!(found("/tags/rust"), Ok(format!("{site}/tags/rust.rss")));
     }
 
     #[test]
