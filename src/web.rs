@@ -218,6 +218,9 @@ fn request(
     headers: &[(&str, &str)],
 ) -> Result<(u16, Page, Option<String>, Option<String>), String> {
     let mut req = AGENT.get(url);
+    if let Some(cookie) = consent_cookie(url) {
+        req = req.header("Cookie", cookie);
+    }
     for (k, v) in headers {
         req = req.header(*k, *v);
     }
@@ -358,13 +361,59 @@ static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+)x").unwrap());
 
 pub const NO_FEED: &str = "no feed found there";
 
-/// Err carries the message the add dialog shows.
+fn host(u: &url::Url) -> &str {
+    let h = u.host_str().unwrap_or_default();
+    h.strip_prefix("www.").unwrap_or(h)
+}
+
+fn consent_cookie(url: &str) -> Option<&'static str> {
+    url::Url::parse(url)
+        .ok()
+        .filter(|u| matches!(host(u), "youtube.com" | "m.youtube.com"))
+        .map(|_| "SOCS=CAI")
+}
+
+fn site_feed(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let origin = u.origin().ascii_serialization();
+    let parts: Vec<&str> = u.path_segments()?.filter(|s| !s.is_empty()).collect();
+    let youtube =
+        |key: &str, id: &str| format!("https://www.youtube.com/feeds/videos.xml?{key}={id}");
+    Some(match (host(&u), parts.as_slice()) {
+        ("youtube.com" | "m.youtube.com", ["channel", id, ..]) => youtube("channel_id", id),
+        ("youtube.com" | "m.youtube.com", ["user", name, ..]) => youtube("user", name),
+        ("youtube.com" | "m.youtube.com", ["playlist"]) => youtube(
+            "playlist_id",
+            &u.query_pairs().find(|(k, _)| k == "list")?.1,
+        ),
+        ("youtube.com" | "m.youtube.com", _) => return None,
+        (h, _) if h == "reddit.com" || h.ends_with(".reddit.com") => {
+            format!("{origin}{}/.rss", u.path().trim_end_matches('/'))
+        }
+        ("github.com", [user]) => format!("https://github.com/{user}.atom"),
+        ("github.com", [owner, repo, ..]) => {
+            format!("https://github.com/{owner}/{repo}/releases.atom")
+        }
+        ("bsky.app", ["profile", who, ..]) => format!("https://bsky.app/profile/{who}/rss"),
+        ("medium.com", [first, ..]) => format!("https://medium.com/feed/{first}"),
+        (_, [at]) if at.starts_with('@') => format!("{origin}/{at}.rss"),
+        (_, ["tags", tag]) => format!("{origin}/tags/{tag}.rss"),
+        (_, ["c", community]) => format!("{origin}/feeds/c/{community}.xml"),
+        _ => return None,
+    })
+}
+
 pub fn discover(url: &str) -> Result<(String, Fetch), String> {
     let url = if url.contains("://") {
         url.to_owned()
     } else {
         format!("https://{url}")
     };
+    if let Some(feed) = site_feed(&url)
+        && let Some(f) = fetch_as_feed(&feed)
+    {
+        return Ok((feed, f));
+    }
     if let Some(f) = fetch_as_feed(&url) {
         return Ok((url, f));
     }
@@ -379,7 +428,7 @@ pub fn discover(url: &str) -> Result<(String, Fetch), String> {
     let mut guesses = find(&links(&text), "alternate", &FEED_TYPE);
     guesses.truncate(1);
     if guesses.is_empty() {
-        guesses = [format!("{here}/.rss"), format!("{here}/releases.atom")]
+        guesses = [format!("{here}/releases.atom")]
             .into_iter()
             .chain(
                 [
@@ -615,6 +664,82 @@ mod tests {
         );
         assert_eq!(find(&l, "alternate", &FEED_TYPE), ["/feed"]);
         assert_eq!(find(&l, "icon", &ANY), ["/i.png"]);
+    }
+
+    #[test]
+    fn maps_site_pages_to_feeds() {
+        let yt = "https://www.youtube.com/feeds/videos.xml";
+        for (page, feed) in [
+            (
+                "https://www.youtube.com/channel/UCabc/videos",
+                format!("{yt}?channel_id=UCabc"),
+            ),
+            ("https://m.youtube.com/user/bob", format!("{yt}?user=bob")),
+            (
+                "https://youtube.com/playlist?list=PLx&index=2",
+                format!("{yt}?playlist_id=PLx"),
+            ),
+            (
+                "https://www.reddit.com/r/rust/",
+                "https://www.reddit.com/r/rust/.rss".into(),
+            ),
+            (
+                "https://old.reddit.com/user/bob",
+                "https://old.reddit.com/user/bob/.rss".into(),
+            ),
+            (
+                "https://github.com/torvalds",
+                "https://github.com/torvalds.atom".into(),
+            ),
+            (
+                "https://github.com/rust-lang/rust/issues",
+                "https://github.com/rust-lang/rust/releases.atom".into(),
+            ),
+            (
+                "https://bsky.app/profile/bsky.app",
+                "https://bsky.app/profile/bsky.app/rss".into(),
+            ),
+            (
+                "https://medium.com/@ev/a-post-1",
+                "https://medium.com/feed/@ev".into(),
+            ),
+            (
+                "https://mastodon.social/@Gargron",
+                "https://mastodon.social/@Gargron.rss".into(),
+            ),
+            (
+                "https://mastodon.social/tags/rust",
+                "https://mastodon.social/tags/rust.rss".into(),
+            ),
+            (
+                "https://lemmy.world/c/linux",
+                "https://lemmy.world/feeds/c/linux.xml".into(),
+            ),
+        ] {
+            assert_eq!(site_feed(page), Some(feed), "{page}");
+        }
+        for page in [
+            "https://www.youtube.com/@handle",
+            "https://www.youtube.com/c/name",
+            "https://youtube.com/playlist",
+            "https://notreddit.com/r/rust",
+            "https://example.com/blog/post",
+        ] {
+            assert_eq!(site_feed(page), None, "{page}");
+        }
+    }
+
+    #[test]
+    fn passes_youtube_consent_wall() {
+        assert_eq!(
+            consent_cookie("https://www.youtube.com/@h"),
+            Some("SOCS=CAI")
+        );
+        assert_eq!(
+            consent_cookie("https://m.youtube.com/watch?v=x"),
+            Some("SOCS=CAI")
+        );
+        assert_eq!(consent_cookie("https://example.com/youtube.com"), None);
     }
 
     #[test]
