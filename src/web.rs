@@ -50,7 +50,7 @@ pub fn as_html(body: &str) -> String {
 
 static SENTINEL: LazyLock<Regex> = LazyLock::new(|| Regex::new("\u{E000}(\\d+)\u{E001}").unwrap());
 
-pub type Highlight = (i64, String, Option<String>);
+pub type Highlight = (i64, String, i64, Option<String>);
 
 pub fn mark(html: &str, marks: &[Highlight]) -> String {
     if marks.is_empty() {
@@ -58,8 +58,7 @@ pub fn mark(html: &str, marks: &[Highlight]) -> String {
     }
     let doc = kuchikiki::parse_html().one(html.replace(['\u{E000}', '\u{E001}', '\u{E002}'], ""));
     let texts: Vec<_> = doc.descendants().text_nodes().collect();
-    let mut flat = String::new();
-    let mut at = Vec::new();
+    let (mut flat, mut at) = (Vec::new(), Vec::new());
     for (n, t) in texts.iter().enumerate() {
         for (b, c) in t
             .borrow()
@@ -67,35 +66,35 @@ pub fn mark(html: &str, marks: &[Highlight]) -> String {
             .filter(|(_, c)| !c.is_whitespace())
         {
             flat.push(c);
-            at.extend(std::iter::repeat_n((n, b, b + c.len_utf8()), c.len_utf8()));
+            at.push((n, b, b + c.len_utf8()));
         }
     }
+    let mut taken = vec![false; flat.len()];
     let mut cuts = vec![Vec::new(); texts.len()];
-    for (k, (_, quote, _)) in marks.iter().enumerate() {
-        let q: String = quote.chars().filter(|c| !c.is_whitespace()).collect();
-        let Some(i) = flat.find(&q).filter(|_| !q.is_empty()) else {
+    let mut lost = String::new();
+    for (k, (_, quote, start, _)) in marks.iter().enumerate() {
+        let q: Vec<char> = quote.chars().filter(|c| !c.is_whitespace()).collect();
+        let len = q.len().max(1);
+        let Some(i) = flat
+            .windows(len)
+            .enumerate()
+            .filter(|&(i, w)| w == q && !taken[i..i + len].contains(&true))
+            .map(|(i, _)| i)
+            .min_by_key(|&i| (i as i64).abs_diff(*start))
+        else {
+            lost += &format!("\u{E000}{k}\u{E001}{}\u{E002}", escape(quote));
             continue;
         };
-        let ((first, start, _), (last, _, end)) = (at[i], at[i + q.len() - 1]);
-        let spans: Vec<_> = (first..=last)
-            .map(|n| {
-                let e = if n == last {
-                    end
-                } else {
-                    texts[n].borrow().len()
-                };
-                (n, if n == first { start } else { 0 }, e)
-            })
-            .collect();
-        if spans
-            .iter()
-            .any(|&(n, s, e)| cuts[n].iter().any(|&(cs, ce, _)| s < ce && cs < e))
-        {
-            continue;
-        }
-        for (n, s, e) in spans {
-            cuts[n].push((s, e, k));
-        }
+        taken[i..i + len].fill(true);
+        let ((first, s, _), (last, _, e)) = (at[i], at[i + len - 1]);
+        (first..=last).for_each(|n| {
+            let end = if n == last {
+                e
+            } else {
+                texts[n].borrow().len()
+            };
+            cuts[n].push((if n == first { s } else { 0 }, end, k));
+        });
     }
     for (t, mut cut) in texts.iter().zip(cuts) {
         cut.sort_unstable();
@@ -116,7 +115,7 @@ pub fn mark(html: &str, marks: &[Highlight]) -> String {
             *text = out + &text[done..];
         }
     }
-    let body = doc
+    let mut body = doc
         .select_first("body")
         .map(|b| {
             b.as_node()
@@ -125,9 +124,12 @@ pub fn mark(html: &str, marks: &[Highlight]) -> String {
                 .collect::<String>()
         })
         .unwrap_or_default();
+    if !lost.is_empty() {
+        body += &format!("<div class=\"lost\">{lost}</div>");
+    }
     SENTINEL
         .replace_all(&body, |c: &regex::Captures| {
-            let (id, _, note) = &marks[c[1].parse::<usize>().unwrap_or(0)];
+            let (id, _, _, note) = &marks[c[1].parse::<usize>().unwrap_or(0)];
             let title = note.as_deref().map(|n| format!(" title=\"{}\"", escape(n)));
             format!("<mark data-h=\"{id}\"{}>", title.unwrap_or_default())
         })
@@ -468,8 +470,8 @@ pub fn extract(url: &str) -> Result<(String, Option<String>), String> {
 mod tests {
     use super::*;
 
-    fn hl(id: i64, quote: &str, note: Option<&str>) -> Highlight {
-        (id, quote.into(), note.map(Into::into))
+    fn hl(id: i64, quote: &str, start: i64, note: Option<&str>) -> Highlight {
+        (id, quote.into(), start, note.map(Into::into))
     }
 
     #[test]
@@ -477,7 +479,7 @@ mod tests {
         assert_eq!(
             mark(
                 "<p>Hello <b>big</b> world</p><p>next</p>",
-                &[hl(3, "lo big\nwo", None)]
+                &[hl(3, "lo big\nwo", 3, None)]
             ),
             "<p>Hel<mark data-h=\"3\">lo </mark><b><mark data-h=\"3\">big</mark></b><mark data-h=\"3\"> wo</mark>rld</p><p>next</p>"
         );
@@ -486,34 +488,43 @@ mod tests {
     #[test]
     fn marks_note_as_escaped_title() {
         assert_eq!(
-            mark("<p>a &amp; b</p>", &[hl(1, "a & b", Some("\"x\" <y>"))]),
+            mark("<p>a &amp; b</p>", &[hl(1, "a & b", 0, Some("\"x\" <y>"))]),
             "<p><mark data-h=\"1\" title=\"&quot;x&quot; &lt;y&gt;\">a &amp; b</mark></p>"
         );
     }
 
     #[test]
-    fn skips_missing_and_overlapping_highlights() {
-        let html = "<p>one two three</p>";
+    fn anchors_repeated_text_at_its_position() {
+        let html = "<p>this is it, is it</p>";
+        let at = |start| mark(html, &[hl(1, "is", start, None)]);
+        assert_eq!(at(4), "<p>this <mark data-h=\"1\">is</mark> it, is it</p>");
+        assert_eq!(at(9), "<p>this is it, <mark data-h=\"1\">is</mark> it</p>");
+        assert_eq!(at(8), at(9));
+        assert_eq!(at(2), "<p>th<mark data-h=\"1\">is</mark> is it, is it</p>");
+    }
+
+    #[test]
+    fn lists_unanchored_highlights_after_body() {
+        let html = "<p>one two</p>";
         assert_eq!(mark(html, &[]), html);
-        assert_eq!(mark(html, &[hl(1, "four", None)]), html);
         assert_eq!(
             mark(
                 html,
                 &[
-                    hl(1, "two", None),
-                    hl(2, "one two", None),
-                    hl(3, "three", None)
+                    hl(1, "two", 3, None),
+                    hl(2, "one two", 0, None),
+                    hl(3, "four <5>", 0, Some("n"))
                 ]
             ),
-            "<p>one <mark data-h=\"1\">two</mark> <mark data-h=\"3\">three</mark></p>"
+            "<p>one <mark data-h=\"1\">two</mark></p><div class=\"lost\"><mark data-h=\"2\">one two</mark><mark data-h=\"3\" title=\"n\">four &lt;5&gt;</mark></div>"
         );
     }
 
     #[test]
     fn ignores_forged_markers() {
         assert_eq!(
-            mark("<p>\u{E000}0\u{E001}x\u{E002}</p>", &[hl(1, "zz", None)]),
-            "<p>0x</p>"
+            mark("<p>\u{E000}0\u{E001}x\u{E002}</p>", &[hl(1, "x", 0, None)]),
+            "<p>0<mark data-h=\"1\">x</mark></p>"
         );
     }
 

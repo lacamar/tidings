@@ -26,6 +26,23 @@ use crate::web::{self, as_html, urljoin};
 const REFRESH: Duration = Duration::from_secs(30 * 60);
 const LIMIT: i64 = 300;
 
+const SCRIPT: &str = r#"history.scrollRestoration="manual";var hl,rg;
+oncontextmenu=e=>hl=e.target.closest("mark[data-h]");
+function marks(h){return document.querySelectorAll(h?`mark[data-h="${h}"]`:"mark[data-h]")}
+function probe(){return[hl?+hl.dataset.h:0,hl?hl.title:"",pick()]}
+function pick(){const s=getSelection(),r=s.rangeCount&&s.getRangeAt(0),m=document.querySelector("main"),q=r&&r.toString().trim();
+if(!q)return null;if(!m.contains(r.commonAncestorContainer))return"Only article text can be highlighted";
+if([...marks()].some(k=>r.intersectsNode(k)))return"Already highlighted";
+const p=document.createRange();p.setStart(m,0);p.setEnd(r.startContainer,r.startOffset);rg=r.cloneRange();
+return[[...p.toString().replace(/\s/g,"")].length,q]}
+function wrap(h,n){const w=document.createTreeWalker(document.querySelector("main"),NodeFilter.SHOW_TEXT),t=[];
+for(let x;(x=w.nextNode());)if(rg.intersectsNode(x))t.push(x);
+for(const x of t){const s=x==rg.startContainer?rg.startOffset:0,e=x==rg.endContainer?rg.endOffset:x.length;
+if(!x.data.slice(s,e).trim())continue;const k=document.createElement("mark"),y=x.splitText(s);
+y.splitText(e-s);k.dataset.h=h;if(n)k.title=n;y.replaceWith(k);k.append(y)}getSelection().removeAllRanges()}
+function note(h,n){for(const k of marks(h))n?k.title=n:k.removeAttribute("title")}
+function unmark(h){for(const k of marks(h))k.closest(".lost")?k.remove():k.replaceWith(...k.childNodes)}"#;
+
 const STYLE: &str = r#"
 :root{color-scheme:light;background:transparent}
 :root.dark{color-scheme:dark}
@@ -35,6 +52,8 @@ h1{font-size:1.75em;line-height:1.25;margin:0 0 .35em;letter-spacing:-.01em}
 h1 a{color:inherit;text-decoration:none}
 mark{background:rgba(229,165,10,.35);color:inherit;border-radius:2px}
 mark[title]{text-decoration:underline dotted}
+.lost::before{content:"Highlights not found in this text";display:block;margin-top:3em;font-size:.85em;opacity:.6}
+.lost mark{display:block;margin-top:.75em;padding:.15em .4em}
 .meta{font-size:.85em;opacity:.6;margin-bottom:2.25em}
 .source{margin-top:3em;padding-top:1em;border-top:1px solid rgba(127,127,127,.25);font-size:.85em;opacity:.7}
 .loading{animation:pulse 1.2s ease-in-out infinite alternate}
@@ -1043,9 +1062,9 @@ impl App {
         let body = QUOTE.replace_all(&body, "${1}${2}");
         let marks: Vec<web::Highlight> = self
             .db()
-            .prepare("select id, quote, note from highlights where item_id = ? order by id")
+            .prepare("select id, quote, coalesce(start, 0), note from highlights where item_id = ? order by id")
             .and_then(|mut s| {
-                s.query_map([iid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                s.query_map([iid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
                     .collect()
             })
             .unwrap_or_default();
@@ -1088,8 +1107,8 @@ impl App {
         };
         QString::from(&format!(
             "<!doctype html><html class=\"{}\" style=\"--accent:{};--fg:{};--font:{}\"><meta charset=\"utf-8\">\
-             <script>history.scrollRestoration=\"manual\";oncontextmenu=e=>hl=e.target.closest(\"mark[data-h]\")</script><style>{STYLE}</style>\
-             <h1><a href=\"{}\">{}</a></h1><div class=\"meta\">{}</div>{player}{body}{extra}",
+             <script>{SCRIPT}</script><style>{STYLE}</style>\
+             <h1><a href=\"{}\">{}</a></h1><div class=\"meta\">{}</div>{player}<main>{body}</main>{extra}",
             if self.dark { "dark" } else { "" },
             s("accent"),
             s("fg"),
@@ -1218,15 +1237,28 @@ impl App {
         self.patch(iid.into(), "starred", on);
     }
 
-    pub fn highlight(self: Pin<&mut Self>, iid: i32, quote: QString, note: QString) {
+    pub fn highlight(
+        self: Pin<&mut Self>,
+        iid: i32,
+        quote: QString,
+        start: i32,
+        note: QString,
+    ) -> i32 {
         let quote = Self::text_or_null(&quote);
-        if quote != Sql::Null {
-            let _ = self.db().execute(
-                "insert into highlights(item_id, quote, note) values(?, ?, ?)",
-                params![iid, quote, Self::text_or_null(&note)],
-            );
-            self.patch(iid.into(), "starred", true);
+        if quote == Sql::Null
+            || self
+                .db()
+                .execute(
+                    "insert into highlights(item_id, quote, start, note) values(?, ?, ?, ?)",
+                    params![iid, quote, start, Self::text_or_null(&note)],
+                )
+                .is_err()
+        {
+            return 0;
         }
+        let hid = self.db().last_insert_rowid() as i32;
+        self.patch(iid.into(), "starred", true);
+        hid
     }
 
     pub fn set_note(self: Pin<&mut Self>, hid: i32, note: QString) {
