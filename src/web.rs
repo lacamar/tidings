@@ -9,7 +9,7 @@ use regex::Regex;
 use ureq::{Agent, ResponseExt};
 
 use crate::db::Fetch;
-use crate::text::plain;
+use crate::text::{plain, text_html};
 
 pub const UA: &str = "Mozilla/5.0 (X11; Linux) Tidings/0.1";
 
@@ -36,6 +36,16 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
 
 pub fn sanitize(html: &str) -> String {
     SANITIZER.clean(html).to_string()
+}
+
+static HAS_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?[a-z][^>]*>").unwrap());
+
+pub fn as_html(body: &str) -> String {
+    if HAS_TAG.is_match(body) {
+        sanitize(body)
+    } else {
+        text_html(body)
+    }
 }
 
 pub fn urljoin(base: &str, rel: &str) -> String {

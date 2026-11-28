@@ -19,8 +19,8 @@ use crate::bus::{Bus, Setting, Signal};
 use crate::db::{self, Fetch, KEEP_DAYS, Rule, Rules, now};
 use crate::models::{Row, id, to_qvariant};
 use crate::shim::{self, Fmt, fmt};
-use crate::text::{capitalize, escape, plain, read_opml, summary, text_html, thin, write_opml};
-use crate::web::{self, urljoin};
+use crate::text::{capitalize, escape, plain, read_opml, summary, thin, write_opml};
+use crate::web::{self, as_html, urljoin};
 
 const REFRESH: Duration = Duration::from_secs(30 * 60);
 const LIMIT: i64 = 300;
@@ -50,18 +50,9 @@ table{border-collapse:collapse}
 td,th{padding:.3em .6em;border:1px solid rgba(127,127,127,.25)}
 "#;
 
-static HAS_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?[a-z][^>]*>").unwrap());
 static QUOTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"["“](<q\b[^>]*>)|(</q>)["”]"#).unwrap());
 static HTTP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https?://\S+$").unwrap());
-
-fn as_html(body: &str) -> String {
-    if HAS_TAG.is_match(body) {
-        web::sanitize(body)
-    } else {
-        text_html(body)
-    }
-}
 
 /// Taken by `start` once the UI is up.
 pub static LISTENER: Mutex<Option<std::os::unix::net::UnixListener>> = Mutex::new(None);
@@ -1628,7 +1619,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::as_html;
+    use crate::web::as_html;
 
     #[test]
     fn as_html_strips_script_from_tagged_text() {

@@ -5,8 +5,8 @@ use feed_rs::model::{Entry, Feed};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params};
 
-use crate::text::{norm_link, text_html};
-use crate::web::{sanitize, urljoin};
+use crate::text::norm_link;
+use crate::web::{as_html, sanitize, urljoin};
 
 pub const KEEP_DAYS: i64 = 60;
 
@@ -169,7 +169,7 @@ fn content_of(e: &Entry) -> String {
         return if html(&c.content_type) {
             sanitize(body)
         } else {
-            text_html(body)
+            as_html(body)
         };
     }
     e.summary
@@ -178,7 +178,7 @@ fn content_of(e: &Entry) -> String {
             if html(&s.content_type) {
                 sanitize(&s.content)
             } else {
-                text_html(&s.content)
+                as_html(&s.content)
             }
         })
         .unwrap_or_default()
@@ -298,18 +298,41 @@ mod tests {
         db.last_insert_rowid()
     }
 
-    #[test]
-    fn escapes_plain_text_content() {
-        let atom = r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>T</title>
-<entry><id>a</id><title>A</title><content type="text">&lt;script&gt;alert(1)&lt;/script&gt;
-x</content></entry></feed>"#;
+    fn stored_content(xml: &str) -> String {
         let db = mem();
         let fid = add(&db, "u", None);
-        store(&db, fid, &feed(atom)).unwrap();
-        let content: String = db
-            .query_row("select content from items", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(content, "<p>&lt;script&gt;alert(1)&lt;/script&gt;<br>x</p>");
+        store(&db, fid, &feed(xml)).unwrap();
+        db.query_row("select content from items", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn escapes_tagless_plain_text_content() {
+        let atom = r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>T</title>
+<entry><id>a</id><title>A</title><content type="text">a &amp; b
+x</content></entry></feed>"#;
+        assert_eq!(stored_content(atom), "<p>a &amp; b<br>x</p>");
+    }
+
+    #[test]
+    fn sanitizes_tagged_plain_text_content() {
+        let atom = r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>T</title>
+<entry><id>a</id><title>A</title><content type="text">&lt;script&gt;alert(1)&lt;/script&gt;&lt;b&gt;x&lt;/b&gt;</content></entry></feed>"#;
+        assert_eq!(stored_content(atom), "<b>x</b>");
+    }
+
+    #[test]
+    fn keeps_rss1_html_description() {
+        let rdf = r#"<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">
+<channel rdf:about="http://x.y/"><title>T</title><link>http://x.y/</link><description>d</description></channel>
+<item rdf:about="http://x.y/a"><title>A</title><link>http://x.y/a</link>
+<description>&lt;p&gt;hi &lt;img src="http://x.y/i.png"&gt;&lt;script&gt;alert(1)&lt;/script&gt;&lt;/p&gt;</description></item>
+</rdf:RDF>"#;
+        assert_eq!(
+            stored_content(rdf),
+            "<p>hi <img src=\"http://x.y/i.png\"></p>"
+        );
     }
 
     #[test]
