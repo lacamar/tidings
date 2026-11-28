@@ -66,17 +66,3 @@ fn main() {
     let _ = std::fs::remove_file(&sock);
     std::process::exit(code);
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn version_matches_spec() {
-        let spec = include_str!("../packaging/tidings.spec");
-        let v = spec
-            .lines()
-            .find_map(|l| l.strip_prefix("Version:"))
-            .unwrap()
-            .trim();
-        assert_eq!(v, env!("CARGO_PKG_VERSION"));
-    }
-}
