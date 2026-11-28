@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.3.2
+Version:        0.3.3
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,10 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Sat Nov 28 2026 Lachlan Marie <lchlnm@pm.me> - 0.3.3-1
+- Render path sanitizes tagged bodies via as_html (covers text/plain feeds, existing DB rows, and sour
+- tests added
+
 * Mon Nov 16 2026 lacamar <lchlnm@pm.me> - 0.3.2-1
 - Shorter notification body: feed names, no title list
 
