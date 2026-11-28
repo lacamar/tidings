@@ -14,9 +14,9 @@ pub type Row = Map<String, Value>;
 pub const FEED_KEYS: [&str; 11] = [
     "id", "title", "unread", "web", "icon", "error", "notify", "url", "site", "folder", "full",
 ];
-pub const ITEM_KEYS: [&str; 14] = [
+pub const ITEM_KEYS: [&str; 15] = [
     "id", "feed_id", "title", "feed", "preview", "image", "when", "day", "read", "starred", "link",
-    "web", "media", "hidden",
+    "web", "media", "hidden", "updated",
 ];
 
 const USER_ROLE: i32 = 0x0100;

@@ -52,6 +52,8 @@ h1{font-size:1.75em;line-height:1.25;margin:0 0 .35em;letter-spacing:-.01em}
 h1 a{color:inherit;text-decoration:none}
 mark{background:rgba(229,165,10,.35);color:inherit;border-radius:2px}
 mark[title]{text-decoration:underline dotted}
+ins{background:rgba(46,160,67,.25);text-decoration:none;border-radius:2px}
+del{background:rgba(248,81,73,.18);opacity:.7;border-radius:2px}
 .lost::before{content:"Highlights not found in this text";display:block;margin-top:3em;font-size:.85em;opacity:.6}
 .lost mark{display:block;margin-top:.75em;padding:.15em .4em}
 .meta{font-size:.85em;opacity:.6;margin-bottom:2.25em}
@@ -200,6 +202,7 @@ pub struct Backend {
     iconing: HashSet<i64>,
     undo_ids: Vec<i64>,
     asked: i64,
+    changes: i64,
     limit: i64,
     hidden: bool,
     calm: bool,
@@ -239,6 +242,7 @@ impl Default for Backend {
             iconing: HashSet::new(),
             undo_ids: Vec::new(),
             asked: 0,
+            changes: 0,
             limit: LIMIT,
             hidden: false,
             calm: false,
@@ -861,7 +865,7 @@ impl App {
         args.push(Sql::Integer(self.limit));
         let q = format!(
             "select i.id, i.feed_id, i.title, i.link, i.published, i.image, i.read, i.starred, f.web, i.media_type,
-             {hide} as hidden, coalesce(f.name, f.title) as feed_title,
+             {hide} as hidden, i.prev is not null as updated, coalesce(f.name, f.title) as feed_title,
              substr(coalesce(nullif(i.full, ''), i.content), 1, 3000) as body
              from items i join feeds f on f.id = i.feed_id where {w} order by published desc, i.id desc limit ?"
         );
@@ -879,6 +883,7 @@ impl App {
                         "read": r.get::<_, Option<i64>>("read")?, "starred": r.get::<_, Option<i64>>("starred")?,
                         "link": text("link")?, "web": r.get::<_, Option<i64>>("web")?, "media": text("media_type")?,
                         "hidden": r.get::<_, Option<bool>>("hidden")?.unwrap_or(false),
+                        "updated": r.get::<_, bool>("updated")?,
                     }) else {
                         unreachable!()
                     };
@@ -1012,10 +1017,11 @@ impl App {
             published: i64,
             pos: Option<f64>,
             title: String,
+            prev: Option<String>,
         }
         let a = self.db().query_row(
             "select i.read, i.content, i.full, i.link, i.media_type, i.media, f.fulltext, coalesce(f.name, f.title),
-                    i.author, i.published, i.pos, i.title
+                    i.author, i.published, i.pos, i.title, i.prev
              from items i join feeds f on f.id = i.feed_id where i.id = ?",
             [iid],
             |r| {
@@ -1032,6 +1038,7 @@ impl App {
                     published: r.get::<_, Option<i64>>(9)?.unwrap_or(0),
                     pos: r.get(10)?,
                     title: r.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                    prev: r.get(12)?,
                 })
             },
         );
@@ -1041,6 +1048,11 @@ impl App {
         }
         let (mut body, mut extra) = (a.content.clone(), String::new());
         match (&a.full, &a.link) {
+            _ if self.changes == iid
+                && let Some(prev) = &a.prev =>
+            {
+                body = web::diff(prev, &a.content);
+            }
             (Some(full), _) if !full.is_empty() => {
                 body = full.clone();
                 if !plain(&a.content).is_empty() {
@@ -1078,6 +1090,7 @@ impl App {
             a.feed_title,
             a.author,
             Some(fmt(a.published, Fmt::LongDate)),
+            a.prev.map(|_| "Updated".into()),
             read_time,
         ]
         .into_iter()
@@ -1126,6 +1139,16 @@ impl App {
                 move |app, res| app.extracted(iid, res),
             );
         }
+    }
+
+    pub fn toggle_changes(mut self: Pin<&mut Self>, iid: i32) {
+        let r = self.as_mut().r();
+        r.changes = if r.changes == i64::from(iid) {
+            0
+        } else {
+            iid.into()
+        };
+        self.article_ready(iid);
     }
 
     pub fn toggle_full(mut self: Pin<&mut Self>, iid: i32) {

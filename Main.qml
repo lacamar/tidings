@@ -195,6 +195,7 @@ ApplicationWindow {
     Shortcut { sequence: "Escape"; enabled: keys.ok && searchBar.on && !win.full; onActivated: searchBar.hide() }
     Shortcut { sequence: "/"; enabled: keys.ok; onActivated: searchBar.show() }
     Shortcut { sequence: "F"; enabled: keys.ok && win.cur; onActivated: app.toggleFull(win.cur.id) }
+    Shortcut { sequence: "D"; enabled: keys.ok && win.cur && win.cur.updated; onActivated: app.toggleChanges(win.cur.id) }
     Shortcut { sequence: "C"; enabled: keys.ok && win.cur; onActivated: app.copy(win.cur.link) }
     Shortcut { sequence: "Escape"; enabled: win.full; onActivated: reader.triggerWebAction(WebEngineView.ExitFullScreen) }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
@@ -745,6 +746,7 @@ ApplicationWindow {
                                 textFormat: Text.StyledText
                                 text: (row.model.starred ? `<font color="${win.gold}">★</font>  ` : "")
                                       + win.esc(row.model.feed) + "  ·  " + row.model.when
+                                      + (row.model.updated ? "  ·  Updated" : "")
                                 color: win.sub
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
@@ -921,6 +923,12 @@ ApplicationWindow {
                     icon.name: "view-readermode"
                     visible: win.cur && !win.cur.web && win.cur.link && win.cur.media !== "youtube"
                     onClicked: app.toggleFull(win.cur.id)
+                }
+                IconButton {
+                    tip: "Show Changes On / Off (D)"
+                    icon.name: "document-revert-symbolic"
+                    visible: win.cur && !win.cur.web && win.cur.updated
+                    onClicked: app.toggleChanges(win.cur.id)
                 }
                 IconButton {
                     tip: win.cur && win.cur.starred ? "Remove from Saved (S)" : "Save for Later (S)"

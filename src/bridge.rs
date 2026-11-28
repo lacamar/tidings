@@ -297,6 +297,9 @@ pub mod qobject {
         #[cxx_name = "toggleFull"]
         fn toggle_full(self: Pin<&mut App>, iid: i32);
         #[qinvokable]
+        #[cxx_name = "toggleChanges"]
+        fn toggle_changes(self: Pin<&mut App>, iid: i32);
+        #[qinvokable]
         #[cxx_name = "setRead"]
         fn set_read(self: Pin<&mut App>, iid: i32, on: bool);
         #[qinvokable]

@@ -5,7 +5,7 @@ use feed_rs::model::{Entry, Feed};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params};
 
-use crate::text::norm_link;
+use crate::text::{norm_link, plain};
 use crate::web::{as_html, sanitize, urljoin};
 
 pub const KEEP_DAYS: i64 = 60;
@@ -89,6 +89,7 @@ pub fn open_db(path: &str, rules: Rules) -> rusqlite::Result<Connection> {
         ("items", "dup integer"),
         ("items", "muted integer default 0"),
         ("highlights", "start integer"),
+        ("items", "prev text"),
     ] {
         let _ = db.execute(&format!("alter table {table} add column {col}"), []);
     }
@@ -99,6 +100,12 @@ pub fn open_db(path: &str, rules: Rules) -> rusqlite::Result<Connection> {
         1,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |ctx| Ok(ctx.get::<Option<String>>(0)?.as_deref().and_then(norm_link)),
+    )?;
+    db.create_scalar_function(
+        "plain",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(plain(&ctx.get::<Option<String>>(0)?.unwrap_or_default())),
     )?;
     db.execute(
         "update items set nlink = norm_link(link) where nlink is null and link is not null",
@@ -253,6 +260,12 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
             ],
         )?;
         if inserted == 0 {
+            tx.execute(
+                "update items set prev = coalesce(prev, content), content = ?3, title = ?4,
+                 full = case full when '' then '' end, muted = muted(feed_id, ?4, ?3)
+                 where feed_id = ?1 and guid = ?2 and plain(content) != plain(?3)",
+                params![feed_id, guid, content, title.unwrap_or("Untitled")],
+            )?;
             continue;
         }
         let i = tx.last_insert_rowid();
@@ -376,6 +389,58 @@ x</content></entry></feed>"#;
             "<guid>c</guid><pubDate>Mon, 01 Jan 2001 00:00:00 GMT</pubDate>",
         );
         assert!(store(&db, fid, &feed(&old)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn keeps_first_version_of_updated_items() {
+        let db = mem();
+        let fid = add(&db, "u", None);
+        store(&db, fid, &feed(RSS)).unwrap();
+        db.execute(
+            "update items set full = case guid when 'a' then 'x' else '' end",
+            [],
+        )
+        .unwrap();
+        let row = |guid: &str| -> (String, String, Option<String>, Option<String>) {
+            db.query_row(
+                "select title, content, prev, full from items where guid = ?",
+                [guid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap()
+        };
+        let markup = RSS.replace("&lt;p&gt;Hi", "&lt;p&gt;  Hi");
+        assert!(store(&db, fid, &feed(&markup)).unwrap().is_empty());
+        assert_eq!(row("a").2, None);
+        let v2 = RSS
+            .replace("<title>One</title>", "<title>One v2</title>")
+            .replace("Hi ", "Hello ")
+            .replace(
+                "<media:thumbnail",
+                "<description>new</description><media:thumbnail",
+            );
+        assert!(store(&db, fid, &feed(&v2)).unwrap().is_empty());
+        let first = "<p>Hi <img src=\"/i.png\"></p>".to_owned();
+        assert_eq!(
+            row("a"),
+            (
+                "One v2".into(),
+                "<p>Hello <img src=\"/i.png\"></p>".into(),
+                Some(first.clone()),
+                None
+            )
+        );
+        assert_eq!(
+            row("b"),
+            (
+                "Two".into(),
+                "new".into(),
+                Some(String::new()),
+                Some(String::new())
+            )
+        );
+        store(&db, fid, &feed(&v2.replace("Hello ", "Hey "))).unwrap();
+        assert_eq!(row("a").2, Some(first));
     }
 
     #[test]

@@ -136,6 +136,69 @@ pub fn mark(html: &str, marks: &[Highlight]) -> String {
         .replace('\u{E002}', "</mark>")
 }
 
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>|[^<\s]+\s*|\s+").unwrap());
+
+pub fn diff(old: &str, new: &str) -> String {
+    let tokens = |s| TOKEN.find_iter(s).map(|m| m.as_str()).collect::<Vec<_>>();
+    let (a, b) = (tokens(old), tokens(new));
+    let same = |x: &str, y: &str| x.trim_end() == y.trim_end();
+    let pre = a.iter().zip(&b).take_while(|(x, y)| same(x, y)).count();
+    let suf = a[pre..]
+        .iter()
+        .rev()
+        .zip(b[pre..].iter().rev())
+        .take_while(|(x, y)| same(x, y))
+        .count();
+    let (x, y) = (&a[pre..a.len() - suf], &b[pre..b.len() - suf]);
+    let (n, w) = (x.len(), y.len() + 1);
+    let mut lcs = vec![0u16; if n * w <= 1 << 23 { (n + 1) * w } else { 0 }];
+    if !lcs.is_empty() {
+        for i in (0..n).rev() {
+            for j in (0..w - 1).rev() {
+                lcs[i * w + j] = if same(x[i], y[j]) {
+                    lcs[(i + 1) * w + j + 1] + 1
+                } else {
+                    lcs[(i + 1) * w + j].max(lcs[i * w + j + 1])
+                };
+            }
+        }
+    }
+    let at = |i: usize, j: usize| lcs.get(i * w + j).copied().unwrap_or(0);
+    let (mut out, mut run, mut i, mut j) = (b[..pre].concat(), "", 0, 0);
+    while i < n || j < w - 1 {
+        let (kind, tok) = if i < n && j < w - 1 && same(x[i], y[j]) {
+            j += 1;
+            i += 1;
+            ("", y[j - 1])
+        } else if i < n && (j == w - 1 || at(i + 1, j) >= at(i, j + 1)) {
+            i += 1;
+            ("del", x[i - 1])
+        } else {
+            j += 1;
+            ("ins", y[j - 1])
+        };
+        let markup = tok.starts_with('<') || tok.trim().is_empty();
+        if markup && kind == "del" {
+            continue;
+        }
+        let kind = if markup { "" } else { kind };
+        if kind != run {
+            if !run.is_empty() {
+                out += &format!("</{run}>");
+            }
+            if !kind.is_empty() {
+                out += &format!("<{kind}>");
+            }
+            run = kind;
+        }
+        out += tok;
+    }
+    if !run.is_empty() {
+        out += &format!("</{run}>");
+    }
+    out + &b[b.len() - suf..].concat()
+}
+
 pub fn urljoin(base: &str, rel: &str) -> String {
     url::Url::parse(base)
         .and_then(|b| b.join(rel))
@@ -526,6 +589,21 @@ mod tests {
             mark("<p>\u{E000}0\u{E001}x\u{E002}</p>", &[hl(1, "x", 0, None)]),
             "<p>0<mark data-h=\"1\">x</mark></p>"
         );
+    }
+
+    #[test]
+    fn diffs_words_and_keeps_new_markup() {
+        assert_eq!(
+            diff("<p>a b c</p>", "<p>a x c</p>"),
+            "<p>a <del>b </del><ins>x </ins>c</p>"
+        );
+        assert_eq!(
+            diff("<p>a <b>b</b> c d</p>", "<p>a</p><p>b c d e</p>"),
+            "<p>a</p><p>b c d <ins>e</ins></p>"
+        );
+        assert_eq!(diff("<p>same</p>", "<p>same</p>"), "<p>same</p>");
+        assert_eq!(diff("", "<p>new</p>"), "<p><ins>new</ins></p>");
+        assert_eq!(diff("<p>gone</p>", ""), "<del>gone</del>");
     }
 
     #[test]
