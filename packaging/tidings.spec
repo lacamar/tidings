@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.3.3
+Version:        0.3.4
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,14 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Tue Dec 01 2026 Lachlan Marie <lchlnm@pm.me> - 0.3.4-1
+- Merged FeedListModel/ItemListModel into one RowModel with per-instance role keys
+- dropped list_model macro
+- net -52 lines
+- Replaced fancy-regex lookbehind in mute_rule with regex crate edge groups
+- removed dependency and unwrap_or calls
+- extended test
+
 * Sat Nov 28 2026 Lachlan Marie <lchlnm@pm.me> - 0.3.3-1
 - Render path sanitizes tagged bodies via as_html (covers text/plain feeds, existing DB rows, and sour
 - tests added
