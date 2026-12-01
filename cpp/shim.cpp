@@ -115,8 +115,8 @@ int run(bool visible, rust::Str url)
     QIcon::setThemeName(QStringLiteral("breeze"));
 
   auto* app = new App;
-  app->setFeedModel(new FeedListModel(app));
-  app->setItemModel(new ItemListModel(app));
+  app->setFeedModel(new RowModel(app));
+  app->setItemModel(new RowModel(app));
   watch_theme(app);
   app->start(qs(url));
 

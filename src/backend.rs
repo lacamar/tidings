@@ -15,10 +15,10 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::{Map, Value, json};
 use zbus::zvariant::Value as DValue;
 
-use crate::bridge::qobject::{App, FeedListModel, ItemListModel};
+use crate::bridge::qobject::{App, RowModel};
 use crate::bus::{Bus, Setting, Signal};
 use crate::db::{self, Fetch, KEEP_DAYS, Rule, Rules, now};
-use crate::models::{Row, id, to_qvariant};
+use crate::models::{FEED_KEYS, ITEM_KEYS, Row, id, to_qvariant};
 use crate::shim::{self, Fmt, fmt};
 use crate::text::{capitalize, escape, plain, read_opml, summary, thin, write_opml};
 use crate::web::{self, as_html, urljoin};
@@ -177,8 +177,8 @@ struct FeedRow {
 }
 
 pub struct Backend {
-    pub(crate) feed_model: *mut FeedListModel,
-    pub(crate) item_model: *mut ItemListModel,
+    pub(crate) feed_model: *mut RowModel,
+    pub(crate) item_model: *mut RowModel,
     db: Option<Connection>,
     rules: Rules,
     cache: PathBuf,
@@ -280,23 +280,19 @@ impl App {
         self.db.as_ref().expect("start() opens the database")
     }
 
-    fn feeds(&self) -> &FeedListModel {
-        // SAFETY: set from C++ before start(), a child QObject that lives as long as self
+    fn feeds(&self) -> &RowModel {
         unsafe { &*self.feed_model }
     }
 
-    fn items(&self) -> &ItemListModel {
-        // SAFETY: as feeds()
+    fn items(&self) -> &RowModel {
         unsafe { &*self.item_model }
     }
 
-    fn feeds_mut(self: Pin<&mut Self>) -> Pin<&mut FeedListModel> {
-        // SAFETY: as feeds(); a separate QObject, so no alias of self
+    fn feeds_mut(self: Pin<&mut Self>) -> Pin<&mut RowModel> {
         unsafe { Pin::new_unchecked(&mut *self.feed_model) }
     }
 
-    fn items_mut(self: Pin<&mut Self>) -> Pin<&mut ItemListModel> {
-        // SAFETY: as feeds_mut()
+    fn items_mut(self: Pin<&mut Self>) -> Pin<&mut RowModel> {
         unsafe { Pin::new_unchecked(&mut *self.item_model) }
     }
 
@@ -319,6 +315,8 @@ impl App {
     }
 
     pub fn start(mut self: Pin<&mut Self>, url: QString) {
+        self.as_mut().feeds_mut().rust_mut().keys = &FEED_KEYS;
+        self.as_mut().items_mut().rust_mut().keys = &ITEM_KEYS;
         let data = xdg("XDG_DATA_HOME", ".local/share").join("tidings");
         let cache = xdg("XDG_CACHE_HOME", ".cache").join("tidings/icons");
         for d in [&data, &cache] {

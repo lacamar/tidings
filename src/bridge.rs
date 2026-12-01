@@ -22,11 +22,7 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[base = QAbstractListModel]
-        type FeedListModel = super::FeedRows;
-
-        #[qobject]
-        #[base = QAbstractListModel]
-        type ItemListModel = super::ItemRows;
+        type RowModel = super::Rows;
     }
 
     unsafe extern "RustQt" {
@@ -34,113 +30,51 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "dataChanged"]
         fn data_changed(
-            self: Pin<&mut FeedListModel>,
+            self: Pin<&mut RowModel>,
             tl: &QModelIndex,
             br: &QModelIndex,
             roles: &QVector_i32,
         );
         #[inherit]
         #[cxx_name = "beginInsertRows"]
-        fn begin_insert_rows(
-            self: Pin<&mut FeedListModel>,
-            parent: &QModelIndex,
-            first: i32,
-            last: i32,
-        );
+        fn begin_insert_rows(self: Pin<&mut RowModel>, parent: &QModelIndex, first: i32, last: i32);
         #[inherit]
         #[cxx_name = "endInsertRows"]
-        fn end_insert_rows(self: Pin<&mut FeedListModel>);
+        fn end_insert_rows(self: Pin<&mut RowModel>);
         #[inherit]
         #[cxx_name = "beginRemoveRows"]
-        fn begin_remove_rows(
-            self: Pin<&mut FeedListModel>,
-            parent: &QModelIndex,
-            first: i32,
-            last: i32,
-        );
+        fn begin_remove_rows(self: Pin<&mut RowModel>, parent: &QModelIndex, first: i32, last: i32);
         #[inherit]
         #[cxx_name = "endRemoveRows"]
-        fn end_remove_rows(self: Pin<&mut FeedListModel>);
+        fn end_remove_rows(self: Pin<&mut RowModel>);
         #[inherit]
         #[cxx_name = "beginResetModel"]
-        fn begin_reset_model(self: Pin<&mut FeedListModel>);
+        fn begin_reset_model(self: Pin<&mut RowModel>);
         #[inherit]
         #[cxx_name = "endResetModel"]
-        fn end_reset_model(self: Pin<&mut FeedListModel>);
+        fn end_reset_model(self: Pin<&mut RowModel>);
         #[inherit]
-        fn index(self: &FeedListModel, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex;
-
-        #[inherit]
-        #[qsignal]
-        #[cxx_name = "dataChanged"]
-        fn data_changed(
-            self: Pin<&mut ItemListModel>,
-            tl: &QModelIndex,
-            br: &QModelIndex,
-            roles: &QVector_i32,
-        );
-        #[inherit]
-        #[cxx_name = "beginInsertRows"]
-        fn begin_insert_rows(
-            self: Pin<&mut ItemListModel>,
-            parent: &QModelIndex,
-            first: i32,
-            last: i32,
-        );
-        #[inherit]
-        #[cxx_name = "endInsertRows"]
-        fn end_insert_rows(self: Pin<&mut ItemListModel>);
-        #[inherit]
-        #[cxx_name = "beginRemoveRows"]
-        fn begin_remove_rows(
-            self: Pin<&mut ItemListModel>,
-            parent: &QModelIndex,
-            first: i32,
-            last: i32,
-        );
-        #[inherit]
-        #[cxx_name = "endRemoveRows"]
-        fn end_remove_rows(self: Pin<&mut ItemListModel>);
-        #[inherit]
-        #[cxx_name = "beginResetModel"]
-        fn begin_reset_model(self: Pin<&mut ItemListModel>);
-        #[inherit]
-        #[cxx_name = "endResetModel"]
-        fn end_reset_model(self: Pin<&mut ItemListModel>);
-        #[inherit]
-        fn index(self: &ItemListModel, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex;
+        fn index(self: &RowModel, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex;
     }
 
     extern "RustQt" {
         #[qinvokable]
         #[cxx_override]
-        fn data(self: &FeedListModel, index: &QModelIndex, role: i32) -> QVariant;
+        fn data(self: &RowModel, index: &QModelIndex, role: i32) -> QVariant;
         #[qinvokable]
         #[cxx_override]
         #[cxx_name = "roleNames"]
-        fn role_names(self: &FeedListModel) -> QHash_i32_QByteArray;
+        fn role_names(self: &RowModel) -> QHash_i32_QByteArray;
         #[qinvokable]
         #[cxx_override]
         #[cxx_name = "rowCount"]
-        fn row_count(self: &FeedListModel, parent: &QModelIndex) -> i32;
-
-        #[qinvokable]
-        #[cxx_override]
-        fn data(self: &ItemListModel, index: &QModelIndex, role: i32) -> QVariant;
-        #[qinvokable]
-        #[cxx_override]
-        #[cxx_name = "roleNames"]
-        fn role_names(self: &ItemListModel) -> QHash_i32_QByteArray;
-        #[qinvokable]
-        #[cxx_override]
-        #[cxx_name = "rowCount"]
-        fn row_count(self: &ItemListModel, parent: &QModelIndex) -> i32;
+        fn row_count(self: &RowModel, parent: &QModelIndex) -> i32;
     }
 
     extern "RustQt" {
         #[qobject]
-        #[qproperty(*mut FeedListModel, feed_model, cxx_name = "feedModel")]
-        #[qproperty(*mut ItemListModel, item_model, cxx_name = "itemModel")]
+        #[qproperty(*mut RowModel, feed_model, cxx_name = "feedModel")]
+        #[qproperty(*mut RowModel, item_model, cxx_name = "itemModel")]
         #[qproperty(bool, dark, READ = get_dark, NOTIFY = theme_changed)]
         #[qproperty(QVariant, theme, READ = get_theme, NOTIFY = theme_changed)]
         #[qproperty(bool, busy, READ = get_busy, NOTIFY = busy_changed)]
@@ -379,4 +313,4 @@ pub mod qobject {
 }
 
 pub use crate::backend::Backend;
-pub use crate::models::{FeedRows, ItemRows};
+pub use crate::models::Rows;
