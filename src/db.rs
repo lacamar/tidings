@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, RwLock};
 
-use fancy_regex::Regex as FancyRegex;
 use feed_rs::model::{Entry, Feed};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params};
@@ -14,7 +13,7 @@ pub const KEEP_DAYS: i64 = 60;
 pub struct Rule {
     pub feed: Option<i64>,
     pub title_only: bool,
-    pub rx: FancyRegex,
+    pub rx: Regex,
 }
 
 pub type Rules = Arc<RwLock<Vec<Rule>>>;
@@ -28,20 +27,18 @@ pub fn now() -> i64 {
 pub fn muted(rules: &[Rule], fid: i64, title: &str, content: &str) -> bool {
     rules.iter().any(|r| {
         r.feed.is_none_or(|f| f == fid)
-            && (r.rx.is_match(title).unwrap_or(false)
-                || !r.title_only && r.rx.is_match(content).unwrap_or(false))
+            && (r.rx.is_match(title) || !r.title_only && r.rx.is_match(content))
     })
 }
 
-pub fn mute_rule(text: &str) -> Option<FancyRegex> {
+pub fn mute_rule(text: &str) -> Option<Regex> {
     let words: Vec<String> = text
         .split(',')
         .map(str::trim)
         .filter(|w| !w.is_empty())
-        .map(fancy_regex::escape)
-        .map(Into::into)
+        .map(regex::escape)
         .collect();
-    FancyRegex::new(&format!(r"(?i)(?<!\w)(?:{})(?!\w)", words.join("|"))).ok()
+    Regex::new(&format!(r"(?i)(?:^|\W)(?:{})(?:\W|$)", words.join("|"))).ok()
 }
 
 pub fn set_mute_fn(db: &Connection, rules: Rules) -> rusqlite::Result<()> {
@@ -606,7 +603,8 @@ x</content></entry></feed>"#;
     #[test]
     fn mute_rule_matches_words() {
         let rx = mute_rule(" foo , #bar,").unwrap();
-        assert!(rx.is_match("a FOO b").unwrap() && rx.is_match("x #bar").unwrap());
-        assert!(!rx.is_match("food").unwrap() && !rx.is_match("a#barb").unwrap());
+        assert!(rx.is_match("a FOO b") && rx.is_match("x #bar") && rx.is_match("##bar"));
+        assert!(rx.is_match("foo") && rx.is_match("(foo)") && !rx.is_match("éfoo!"));
+        assert!(!rx.is_match("food") && !rx.is_match("a#barb") && !rx.is_match("x#bar"));
     }
 }
