@@ -537,16 +537,32 @@ pub fn extract_html(base: &str, text: &str) -> (String, Option<String>) {
             }
         }
     }
-    // ponytail: densest-<p> heuristic, swap in a readability port if pages extract badly
     let mut score: Vec<(NodeRef, f64)> = Vec::new();
     let mut add = |el: NodeRef, n: f64| match score.iter_mut().find(|(e, _)| *e == el) {
         Some((_, s)) => *s += n,
         None => score.push((el, n)),
     };
-    for p in doc.select("p, pre").unwrap() {
-        let n = p.text_contents().trim().chars().count() as f64;
-        let element = |n: &NodeRef| n.as_element().is_some();
-        if let Some(parent) = p.as_node().parent().filter(element) {
+    let element = |n: &NodeRef| n.as_element().is_some();
+    let named = |n: &NodeRef, tags: &[&str]| {
+        n.as_element()
+            .is_some_and(|e| tags.contains(&&*e.name.local))
+    };
+    let mut blocks: Vec<(NodeRef, f64)> = doc
+        .select("p, pre")
+        .unwrap()
+        .map(|p| {
+            let n = p.text_contents().trim().chars().count() as f64;
+            (p.as_node().clone(), n)
+        })
+        .collect();
+    blocks.extend(doc.descendants().text_nodes().filter_map(|t| {
+        let parent = t.as_node().parent()?;
+        let n = t.borrow().trim().chars().count() as f64;
+        let br_block = parent.children().any(|c| named(&c, &["br"]));
+        (br_block && !named(&parent, &["p", "pre"])).then(|| (t.as_node().clone(), n))
+    }));
+    for (block, n) in blocks {
+        if let Some(parent) = block.parent().filter(element) {
             add(parent.clone(), n);
             if let Some(gp) = parent.parent().filter(element) {
                 add(gp, n * 0.5);
@@ -830,6 +846,18 @@ mod tests {
             .0,
             ""
         );
+    }
+
+    #[test]
+    fn extracts_br_separated_articles() {
+        let text = "word ".repeat(80);
+        let html = format!(
+            "<html><body><div class=\"content\">{text}<br><br>{text}<br><br>{text}</div><div><p>Author bio {}</p></div></body></html>",
+            "bio ".repeat(60)
+        );
+        let (body, _) = extract_html("https://x.org/a", &html);
+        assert!(!body.contains("Author bio"), "{body}");
+        assert!(plain(&body).chars().count() > 1000, "{body}");
     }
 
     #[test]

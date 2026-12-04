@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.3.4
+Version:        0.3.5
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,9 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Fri Dec 04 2026 Lachlan Marie <lchlnm@pm.me> - 0.3.5-1
+- Extract <br>-separated articles (Phoronix)
+
 * Tue Dec 01 2026 Lachlan Marie <lchlnm@pm.me> - 0.3.4-1
 - Merged FeedListModel/ItemListModel into one RowModel with per-instance role keys
 - dropped list_model macro
