@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.3.5
+Version:        0.3.6
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,9 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Mon Dec 07 2026 Lachlan Marie <lchlnm@pm.me> - 0.3.6-1
+- Keep article text around long quotes (Phoronix)
+
 * Fri Dec 04 2026 Lachlan Marie <lchlnm@pm.me> - 0.3.5-1
 - Extract <br>-separated articles (Phoronix)
 

@@ -562,7 +562,11 @@ pub fn extract_html(base: &str, text: &str) -> (String, Option<String>) {
         (br_block && !named(&parent, &["p", "pre"])).then(|| (t.as_node().clone(), n))
     }));
     for (block, n) in blocks {
-        if let Some(parent) = block.parent().filter(element) {
+        let mut parent = block.parent();
+        while let Some(q) = parent.clone().filter(|p| named(p, &["blockquote"])) {
+            parent = q.parent();
+        }
+        if let Some(parent) = parent.filter(element) {
             add(parent.clone(), n);
             if let Some(gp) = parent.parent().filter(element) {
                 add(gp, n * 0.5);
@@ -858,6 +862,19 @@ mod tests {
         let (body, _) = extract_html("https://x.org/a", &html);
         assert!(!body.contains("Author bio"), "{body}");
         assert!(plain(&body).chars().count() > 1000, "{body}");
+    }
+
+    #[test]
+    fn extracts_article_around_long_quote() {
+        let quote = "quote ".repeat(60);
+        let html = format!(
+            "<html><body><div class=\"content\">Intro text here.<br><br>More intro.<br><blockquote>{quote}<br><br>{quote}<br><br>{quote}</blockquote><br>Outro text.</div></body></html>"
+        );
+        let (body, _) = extract_html("https://x.org/a", &html);
+        assert!(
+            body.contains("Intro text") && body.contains("Outro text"),
+            "{body}"
+        );
     }
 
     #[test]
