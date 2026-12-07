@@ -240,6 +240,9 @@ pub mod qobject {
         #[cxx_name = "setRead"]
         fn set_read(self: Pin<&mut App>, iid: i32, on: bool);
         #[qinvokable]
+        #[cxx_name = "readLater"]
+        fn read_later(self: Pin<&mut App>, url: QString);
+        #[qinvokable]
         #[cxx_name = "setStarred"]
         fn set_starred(self: Pin<&mut App>, iid: i32, on: bool);
         #[qinvokable]

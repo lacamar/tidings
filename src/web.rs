@@ -711,6 +711,48 @@ pub fn extract_html(base: &str, text: &str) -> (String, Option<String>) {
     (body, og.map(|og| urljoin(base, &og)))
 }
 
+pub struct Later {
+    pub link: String,
+    pub title: String,
+    pub body: String,
+    pub image: Option<String>,
+}
+
+pub fn later_html(link: &str, base: &str, text: &str) -> Later {
+    let title = kuchikiki::parse_html()
+        .one(text)
+        .select_first("title")
+        .map(|t| {
+            t.text_contents()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .ok()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| link.to_owned());
+    let (body, image) = extract_html(base, text);
+    Later {
+        link: link.to_owned(),
+        title,
+        body,
+        image,
+    }
+}
+
+pub fn later(url: &str) -> Result<Later, String> {
+    let link = if url.contains("://") {
+        url.to_owned()
+    } else {
+        format!("https://{url}")
+    };
+    if !crate::db::is_web(&link) {
+        return Err("Only web addresses can be saved".into());
+    }
+    let (base, text) = page(&link, 4_000_000)?;
+    Ok(later_html(&link, &base, &text))
+}
+
 pub fn extract(url: &str) -> Result<(String, Option<String>), String> {
     let (base, text) = page(url, 4_000_000)?;
     Ok(extract_html(&base, &text))
@@ -722,6 +764,25 @@ mod tests {
 
     fn hl(id: i64, quote: &str, start: i64, note: Option<&str>) -> Highlight {
         (id, quote.into(), start, note.map(Into::into))
+    }
+
+    #[test]
+    fn later_takes_title_and_body_from_page() {
+        let text = "x ".repeat(200);
+        let html = format!(
+            r#"<html><head><title> A
+ page </title><meta property="og:image" content="/i.png"></head><body><article><p>{text}</p></article></body></html>"#
+        );
+        let l = later_html("https://y.org/a", "https://y.org/b", &html);
+        assert_eq!(l.link, "https://y.org/a");
+        assert_eq!(l.title, "A page");
+        assert!(l.body.contains("x x"));
+        assert_eq!(l.image.as_deref(), Some("https://y.org/i.png"));
+        assert_eq!(
+            later_html("https://y.org/a", "https://y.org/a", "").title,
+            "https://y.org/a"
+        );
+        assert!(later("file:///etc/passwd").is_err());
     }
 
     #[test]

@@ -804,7 +804,7 @@ impl App {
     fn load_feeds(mut self: Pin<&mut Self>) {
         let db = self.db();
         let counts: HashMap<i64, i64> = db
-            .prepare("select feed_id, count(*) from items where not read and dup is null and not muted group by feed_id")
+            .prepare("select coalesce(feed_id, 0), count(*) from items where not read and dup is null and not muted group by feed_id")
             .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
             .unwrap_or_default();
         let saved: i64 = db
@@ -909,7 +909,7 @@ impl App {
             "select i.id, i.feed_id, i.title, i.link, i.published, i.image, i.read, i.starred, f.web, i.media_type,
              {hide} as hidden, i.prev is not null as updated, coalesce(f.name, f.title) as feed_title,
              substr(coalesce(nullif(i.full, ''), i.content), 1, 3000) as body
-             from items i join feeds f on f.id = i.feed_id where {w} order by published desc, i.id desc limit ?"
+             from items i left join feeds f on f.id = i.feed_id where {w} order by published desc, i.id desc limit ?"
         );
         let rows: Vec<Row> = db
             .prepare(&q)
@@ -1079,7 +1079,7 @@ impl App {
         let a = self.db().query_row(
             "select i.read, i.content, i.full, i.link, i.media_type, i.media, f.fulltext, coalesce(f.name, f.title),
                     i.author, i.published, i.pos, i.title, i.prev
-             from items i join feeds f on f.id = i.feed_id where i.id = ?",
+             from items i left join feeds f on f.id = i.feed_id where i.id = ?",
             [iid],
             |r| {
                 Ok(Art {
@@ -1618,6 +1618,24 @@ impl App {
     pub fn add_feed(self: Pin<&mut Self>, url: QString) {
         let url = url.to_string().trim().to_owned();
         self.submit(move || web::discover(&url), |app, res| app.discovered(res));
+    }
+
+    pub fn read_later(self: Pin<&mut Self>, url: QString) {
+        let url = url.to_string().trim().to_owned();
+        self.submit(
+            move || web::later(&url),
+            |mut app, res| match res
+                .and_then(|l| db::save_later(app.db(), &l).map_err(|e| e.to_string()))
+            {
+                Ok(_) => {
+                    app.as_mut().added(QString::default());
+                    app.as_mut().say("Saved for later");
+                    app.as_mut().load_feeds();
+                    app.load_items(false);
+                }
+                Err(e) => app.added(QString::from(&e)),
+            },
+        );
     }
 
     fn discovered(mut self: Pin<&mut Self>, res: Result<(String, Fetch), String>) {

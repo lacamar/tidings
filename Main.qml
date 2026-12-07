@@ -176,6 +176,7 @@ ApplicationWindow {
 
     Shortcut { sequences: ["Ctrl+R", "F5"]; onActivated: app.refresh() }
     Shortcut { sequence: "Ctrl+N"; onActivated: addDialog.openWith("", false) }
+    Shortcut { sequence: "Ctrl+L"; onActivated: addDialog.openLater() }
     Shortcut { sequence: "Ctrl+F"; onActivated: searchBar.show() }
     Shortcut { sequences: ["Shift+J", "L"]; enabled: keys.ok; onActivated: win.selectFeed(app.feedStep(1)) }
     Shortcut { sequences: ["Shift+K", "H"]; enabled: keys.ok; onActivated: win.selectFeed(app.feedStep(-1)) }
@@ -811,7 +812,7 @@ ApplicationWindow {
                             : feedsView.count > 2 ? "checkmark" : "application-rss+xml"
                         text: app.query ? "No Results" : app.feedId === -1 ? "Nothing Saved"
                             : feedsView.count > 2 ? "All Caught Up" : "No Feeds"
-                        hint: app.query ? "" : app.feedId === -1 ? "Press S to save an article for later"
+                        hint: app.query ? "" : app.feedId === -1 ? "Press S to save an article, Ctrl+L to save a link"
                             : feedsView.count > 2 ? "" : "Add a website, or drop a link here"
                         PillButton {
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -1034,6 +1035,7 @@ ApplicationWindow {
                 }
             }
         }
+        Entry { text: "Read Later…"; onTriggered: addDialog.openLater() }
         Entry { text: "Mute Filters…"; onTriggered: muteDialog.openFor("", {}) }
         Entry { text: "Feed Health…"; onTriggered: healthDialog.open() }
         Sep {}
@@ -1188,8 +1190,10 @@ ApplicationWindow {
         property string error
         property string pre
         property bool go
-        function openWith(u, now) { pre = u; go = now; open() }
-        function submit() { if (url.text.trim()) { working = true; error = ""; app.addFeed(url.text) } }
+        property bool later
+        function openWith(u, now) { pre = u; go = now; later = false; open() }
+        function openLater() { pre = ""; go = false; later = true; open() }
+        function submit() { if (url.text.trim()) { working = true; error = ""; later ? app.readLater(url.text) : app.addFeed(url.text) } }
         onOpened: {
             error = ""
             working = false
@@ -1209,8 +1213,8 @@ ApplicationWindow {
         ColumnLayout {
             anchors.fill: parent
             spacing: 14
-            Label { text: "Add Feed"; font.pixelSize: 18; font.weight: Font.Bold }
-            Label { text: "Paste a website or feed address."; color: win.sub }
+            Label { text: addDialog.later ? "Read Later" : "Add Feed"; font.pixelSize: 18; font.weight: Font.Bold }
+            Label { text: addDialog.later ? "Paste an article address to save it." : "Paste a website or feed address."; color: win.sub }
             Field {
                 id: url
                 Layout.fillWidth: true
@@ -1231,7 +1235,7 @@ ApplicationWindow {
                 PillButton { text: "Cancel"; onClicked: addDialog.close() }
                 PillButton {
                     primary: true
-                    text: addDialog.working ? "Looking…" : "Add"
+                    text: addDialog.working ? (addDialog.later ? "Saving…" : "Looking…") : addDialog.later ? "Save" : "Add"
                     enabled: !addDialog.working && url.text.trim()
                     onClicked: addDialog.submit()
                 }
@@ -1510,7 +1514,7 @@ ApplicationWindow {
                 Repeater {
                     model: ["J / K  ↓ / ↑", "Next / previous article", "N", "Next unread article", "L / H", "Next / previous feed",
                             "G G / Shift+G", "First / last article", "Space", "Scroll, then next article", "Ctrl+D / U", "Scroll half a page", "U", "Show unread only", "S", "Save for later", "M", "Mark read / unread", "O", "Open in browser",
-                            "F", "Full text on / off", "D", "Changes on / off", "C", "Copy link", "/", "Search", "Ctrl+N", "Add feed", "R", "Refresh",
+                            "F", "Full text on / off", "D", "Changes on / off", "C", "Copy link", "/", "Search", "Ctrl+N", "Add feed", "Ctrl+L", "Read later", "R", "Refresh",
                             "Shift+A", "Mark all as read", "Menu", "Article actions", "Ctrl+= / −", "Zoom article"]
                     delegate: Label {
                         required property var modelData

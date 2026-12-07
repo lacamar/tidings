@@ -6,7 +6,7 @@ use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params};
 
 use crate::text::{norm_link, plain};
-use crate::web::{as_html, sanitize, urljoin};
+use crate::web::{Later, as_html, sanitize, urljoin};
 
 pub const KEEP_DAYS: i64 = 60;
 
@@ -135,6 +135,35 @@ pub fn prune(db: &Connection, before: i64) -> rusqlite::Result<usize> {
         "delete from items where read and not starred and published < ? and id not in (select item_id from highlights)",
         [before],
     )
+}
+
+pub fn save_later(db: &Connection, later: &Later) -> rusqlite::Result<i64> {
+    let nl = norm_link(&later.link);
+    let found: Option<i64> = db
+        .query_row(
+            "select id from items where nlink = ?2 or (feed_id is null and link = ?1)
+             order by feed_id is null, id limit 1",
+            params![later.link, nl],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = found {
+        db.execute("update items set starred = 1, dirty = 1 where id = ?", [id])?;
+        return Ok(id);
+    }
+    db.execute(
+        "insert into items(guid, title, link, nlink, published, content, full, image, starred, dirty)
+         values(?1, ?2, ?1, ?3, ?4, '', ?5, ?6, 1, 1)",
+        params![
+            later.link,
+            later.title,
+            nl,
+            now(),
+            later.body,
+            later.image.as_deref().filter(|i| is_web(i))
+        ],
+    )?;
+    Ok(db.last_insert_rowid())
 }
 
 pub struct Health {
@@ -764,6 +793,78 @@ x</content></entry></feed>"#;
             .query_row("select count(*) from highlights", [], |r| r.get(0))
             .unwrap();
         assert_eq!(notes, 0);
+    }
+
+    fn later(link: &str) -> Later {
+        Later {
+            link: link.into(),
+            title: "Saved page".into(),
+            body: "<p>body</p>".into(),
+            image: Some("javascript:x".into()),
+        }
+    }
+
+    #[test]
+    fn save_later_queues_each_link_once() {
+        let db = mem();
+        let id = save_later(&db, &later("https://y.org/post")).unwrap();
+        assert_eq!(save_later(&db, &later("https://y.org/post")).unwrap(), id);
+        let home = save_later(&db, &later("https://y.org/")).unwrap();
+        assert_eq!(save_later(&db, &later("https://y.org/")).unwrap(), home);
+        let row: (Option<i64>, String, String, i64, i64, i64, Option<String>) = db
+            .query_row(
+                "select feed_id, title, full, starred, dirty, read, image from items where id = ?",
+                [id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                None,
+                "Saved page".into(),
+                "<p>body</p>".into(),
+                1,
+                1,
+                0,
+                None
+            )
+        );
+        db.execute("update items set read = 1, published = 0", [])
+            .unwrap();
+        assert_eq!(prune(&db, 1).unwrap(), 0);
+        let n: i64 = db
+            .query_row("select count(*) from items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn save_later_stars_feed_item_with_same_link() {
+        let db = mem();
+        let fid = add(&db, "u", None);
+        store(&db, fid, &feed(RSS)).unwrap();
+        let id = save_later(&db, &later("http://www.x.org/1/")).unwrap();
+        let (guid, starred): (String, i64) = db
+            .query_row("select guid, starred from items where id = ?", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((guid.as_str(), starred), ("a", 1));
+        let n: i64 = db
+            .query_row("select count(*) from items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
     }
 
     #[test]
