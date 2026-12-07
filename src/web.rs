@@ -255,7 +255,7 @@ fn request(
 
 pub fn get(url: &str, limit: u64) -> Result<Page, String> {
     let (status, page, ..) = request(url, limit, &[])?;
-    if status >= 400 {
+    if !(200..300).contains(&status) {
         return Err(format!("HTTP Error {status}"));
     }
     Ok(page)
@@ -907,6 +907,11 @@ mod tests {
                 let mut head = String::new();
                 while std::io::BufRead::read_line(&mut req, &mut head).is_ok_and(|n| n > 2) {}
                 let path = head.split(' ').nth(1).unwrap_or_default();
+                let status = if path == "/unchanged" {
+                    "304 Not Modified"
+                } else {
+                    "200 OK"
+                };
                 let body = if path.ends_with(".rss") {
                     r#"<rss version="2.0"><channel><title>t</title></channel></rss>"#
                 } else if path == "/list" {
@@ -917,7 +922,7 @@ mod tests {
                 let _ = std::io::Write::write_all(
                     &mut &stream,
                     format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     )
                     .as_bytes(),
@@ -925,6 +930,16 @@ mod tests {
             }
         });
         site
+    }
+
+    #[test]
+    fn get_rejects_non_2xx() {
+        let site = serve();
+        assert!(get(&format!("{site}/page"), 1000).is_ok());
+        assert_eq!(
+            get(&format!("{site}/unchanged"), 1000).err().as_deref(),
+            Some("HTTP Error 304")
+        );
     }
 
     const LISTING: &str = r#"<html><head><title>News</title></head><body>

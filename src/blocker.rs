@@ -112,25 +112,40 @@ pub fn load(folder: &Path) -> String {
                     SystemTime::now().duration_since(t).unwrap_or_default()
                         > Duration::from_secs(4 * 86400)
                 });
-            let refreshed = if stale {
-                crate::web::get(url, u64::MAX)
-                    .and_then(|p| std::fs::write(&path, p.body).map_err(|e| e.to_string()))
-            } else {
-                Ok(())
-            };
-            refreshed
-                .and_then(|()| std::fs::read(&path).map_err(|e| e.to_string()))
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_else(|e| {
-                    eprintln!("blocklist {url}: {e}");
-                    String::new()
-                })
+            read_list(
+                url,
+                &path,
+                stale.then(|| crate::web::get(url, u64::MAX).map(|p| p.body)),
+            )
         })
         .collect();
     let lists = parse_lists(&texts);
     let js = lists.script();
     *ACTIVE.write().unwrap() = Some(lists);
     js
+}
+
+fn store(path: &Path, fetched: Result<Vec<u8>, String>) -> Result<(), String> {
+    let body = fetched?;
+    if body.is_empty() {
+        return Err("empty body".into());
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, body)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| e.to_string())
+}
+
+fn read_list(url: &str, path: &Path, fetched: Option<Result<Vec<u8>, String>>) -> String {
+    if let Some(Err(e)) = fetched.map(|f| store(path, f)) {
+        eprintln!("blocklist {url}: {e}");
+    }
+    std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_else(|e| {
+            eprintln!("blocklist {url}: {e}");
+            String::new()
+        })
 }
 
 pub fn blocks(host: &str, path: &str) -> bool {
@@ -174,6 +189,30 @@ mod tests {
         assert_eq!(l.css[""], ".banner{display:none!important}");
         assert_eq!(l.css["ex.org"], ".cookie{display:none!important}");
         assert!(!l.css.contains_key("site.com"));
+    }
+
+    #[test]
+    fn keeps_cached_list_when_refresh_fails() {
+        let dir = std::env::temp_dir().join(format!("tidings-blocker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("list.txt");
+        std::fs::write(&path, "||old.com^").unwrap();
+        assert_eq!(
+            read_list("u", &path, Some(Err("offline".into()))),
+            "||old.com^"
+        );
+        assert_eq!(read_list("u", &path, Some(Ok(Vec::new()))), "||old.com^");
+        assert_eq!(
+            read_list("u", &path, Some(Ok(b"||new.com^".to_vec()))),
+            "||new.com^"
+        );
+        assert_eq!(read_list("u", &path, None), "||new.com^");
+        assert!(!path.with_extension("tmp").exists());
+        assert_eq!(
+            read_list("u", &dir.join("missing.txt"), Some(Err("offline".into()))),
+            ""
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
