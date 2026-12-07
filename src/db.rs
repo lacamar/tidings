@@ -394,6 +394,25 @@ x</content></entry></feed>"#;
     }
 
     #[test]
+    fn stores_scraped_page_items_once() {
+        let db = mem();
+        let fid = add(&db, "https://x.org/#tidings-page", None);
+        let page = |n: usize| {
+            let links: String = (0..n)
+                .map(|i| format!(r#"<a href="/p/{i}">Headline number {i} of the listing</a>"#))
+                .collect();
+            Fetch::Feed {
+                feed: Box::new(crate::web::scrape("https://x.org/", &links).unwrap()),
+                etag: None,
+                modified: None,
+            }
+        };
+        assert_eq!(store(&db, fid, &page(3)).unwrap().len(), 3);
+        assert!(store(&db, fid, &page(3)).unwrap().is_empty());
+        assert_eq!(store(&db, fid, &page(4)).unwrap().len(), 1);
+    }
+
+    #[test]
     fn stores_new_items_once() {
         let db = mem();
         let fid = add(&db, "u", None);

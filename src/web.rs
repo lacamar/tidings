@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io::Read;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -260,17 +261,20 @@ pub fn get(url: &str, limit: u64) -> Result<Page, String> {
     Ok(page)
 }
 
-pub fn page(url: &str, limit: u64) -> Result<(String, String), String> {
-    let p = get(url, limit)?;
-    let enc = p
-        .charset
+fn decode(p: &Page) -> String {
+    p.charset
         .as_deref()
         .and_then(|c| encoding_rs::Encoding::for_label(c.as_bytes()))
-        .unwrap_or(encoding_rs::UTF_8);
-    Ok((
-        p.url,
-        enc.decode_without_bom_handling(&p.body).0.into_owned(),
-    ))
+        .unwrap_or(encoding_rs::UTF_8)
+        .decode_without_bom_handling(&p.body)
+        .0
+        .into_owned()
+}
+
+pub fn page(url: &str, limit: u64) -> Result<(String, String), String> {
+    let p = get(url, limit)?;
+    let text = decode(&p);
+    Ok((p.url, text))
 }
 
 pub fn parse_feed(data: &[u8], base: Option<&str>) -> Result<Feed, String> {
@@ -294,9 +298,27 @@ pub fn fetch_feed(url: &str, etag: Option<&str>, modified: Option<&str>) -> Resu
     )];
     headers.extend(etag.map(|e| ("If-None-Match", e)));
     headers.extend(modified.map(|m| ("If-Modified-Since", m)));
-    let (status, page, etag, modified) = request(url, u64::MAX, &headers)?;
+    let source = page_source(url);
+    let limit = if source.is_some() {
+        2_000_000
+    } else {
+        u64::MAX
+    };
+    let (status, page, etag, modified) =
+        request(source.as_deref().unwrap_or(url), limit, &headers)?;
     if status == 304 {
         return Ok(Fetch::NotModified);
+    }
+    if source.is_some() {
+        if status >= 400 {
+            return Err(format!("HTTP {status}"));
+        }
+        let feed = scrape(&page.url, &decode(&page)).ok_or(NO_FEED)?;
+        return Ok(Fetch::Feed {
+            feed: Box::new(feed),
+            etag,
+            modified,
+        });
     }
     match parse_feed(&page.body, Some(&page.url)) {
         Ok(feed) => Ok(Fetch::Feed {
@@ -459,7 +481,85 @@ pub fn discover(url: &str) -> Result<(String, Fetch), String> {
             return Ok((url, f));
         }
     }
-    Err(NO_FEED.into())
+    let feed = scrape(&base, &text).ok_or(NO_FEED)?;
+    Ok((
+        mark_page(&base),
+        Fetch::Feed {
+            feed: Box::new(feed),
+            etag: None,
+            modified: None,
+        },
+    ))
+}
+
+const PAGE_MARK: &str = "tidings-page";
+const MIN_TITLE: usize = 20;
+const MIN_ENTRIES: usize = 3;
+
+fn mark_page(url: &str) -> String {
+    url::Url::parse(url).map_or_else(
+        |_| url.to_owned(),
+        |mut u| {
+            u.set_fragment(Some(PAGE_MARK));
+            u.into()
+        },
+    )
+}
+
+fn page_source(url: &str) -> Option<String> {
+    let mut u = url::Url::parse(url).ok()?;
+    (u.fragment() == Some(PAGE_MARK)).then(|| {
+        u.set_fragment(None);
+        u.into()
+    })
+}
+
+pub fn scrape(base: &str, html: &str) -> Option<Feed> {
+    let here = url::Url::parse(base).ok()?;
+    let doc = kuchikiki::parse_html().one(html);
+    let title = doc
+        .select_first("title")
+        .map(|t| t.text_contents().trim().to_owned())
+        .unwrap_or_default();
+    for el in doc.select(DROP).unwrap().collect::<Vec<_>>() {
+        el.as_node().detach();
+    }
+    let mut seen = HashSet::new();
+    let entries: Vec<String> = doc
+        .select("a[href]")
+        .unwrap()
+        .filter_map(|a| {
+            let mut link = here.join(a.attributes.borrow().get("href")?).ok()?;
+            link.set_fragment(None);
+            let text = a
+                .text_contents()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let keep = text.chars().count() >= MIN_TITLE
+                && matches!(link.scheme(), "http" | "https")
+                && host(&link) == host(&here)
+                && link.path() != here.path()
+                && seen.insert(link.to_string());
+            keep.then(|| {
+                let link = escape(link.as_str());
+                format!(
+                    r#"<entry><id>{link}</id><title>{}</title><link href="{link}"/></entry>"#,
+                    escape(&text)
+                )
+            })
+        })
+        .collect();
+    if entries.len() < MIN_ENTRIES {
+        return None;
+    }
+    let atom = format!(
+        r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>{}</title><link href="{}"/>{}</feed>"#,
+        escape(&title),
+        escape(base),
+        entries.concat()
+    );
+    parse_feed(atom.as_bytes(), Some(base)).ok()
 }
 
 /// `save` decodes, scales and writes the image; false when it is unusable.
@@ -799,9 +899,11 @@ mod tests {
                 let mut req = std::io::BufReader::new(&stream);
                 let mut head = String::new();
                 while std::io::BufRead::read_line(&mut req, &mut head).is_ok_and(|n| n > 2) {}
-                let feed = head.split(' ').nth(1).is_some_and(|p| p.ends_with(".rss"));
-                let body = if feed {
+                let path = head.split(' ').nth(1).unwrap_or_default();
+                let body = if path.ends_with(".rss") {
                     r#"<rss version="2.0"><channel><title>t</title></channel></rss>"#
+                } else if path == "/list" {
+                    LISTING
                 } else {
                     "<p>page</p>"
                 };
@@ -816,6 +918,75 @@ mod tests {
             }
         });
         site
+    }
+
+    const LISTING: &str = r#"<html><head><title>News</title></head><body>
+<nav><a href="/about-this-site-and-team">About this site and our team</a></nav>
+<main>
+<h2><a href="/posts/first-long-headline?x=1&amp;y=2">First long headline of the day</a></h2>
+<h2><a href="posts/second#c">Second long headline of the day</a></h2>
+<h2><a href="/posts/second">Second long headline of the day</a></h2>
+<h2><a href="https://other.org/posts/third">Offsite long headline of the day</a></h2>
+<h2><a href="/posts/short">Short</a></h2>
+<h2><a href="/list">This listing page itself, again</a></h2>
+<h2><a href="mailto:a@b.org">Mail us about the long headlines</a></h2>
+<h2><a href="/posts/fourth">  Fourth   long headline
+of the day</a></h2>
+</main></body></html>"#;
+
+    fn entries(feed: &Feed) -> Vec<(String, String)> {
+        feed.entries
+            .iter()
+            .map(|e| (e.id.clone(), e.title.as_ref().unwrap().content.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn scrapes_listing_links_as_entries() {
+        let feed = scrape("https://x.org/list", LISTING).unwrap();
+        assert_eq!(feed.title.as_ref().unwrap().content, "News");
+        assert_eq!(crate::db::link_of(&feed.links), Some("https://x.org/list"));
+        assert_eq!(
+            entries(&feed),
+            [
+                (
+                    "https://x.org/posts/first-long-headline?x=1&y=2".into(),
+                    "First long headline of the day".into()
+                ),
+                (
+                    "https://x.org/posts/second".into(),
+                    "Second long headline of the day".into()
+                ),
+                (
+                    "https://x.org/posts/fourth".into(),
+                    "Fourth long headline of the day".into()
+                ),
+            ]
+        );
+        assert!(scrape("https://x.org/", "<p>nothing</p>").is_none());
+    }
+
+    #[test]
+    fn subscribes_to_page_without_feed() {
+        let site = serve();
+        let (url, Fetch::Feed { feed, .. }) = discover(&format!("{site}/list#top")).unwrap() else {
+            panic!("not a feed")
+        };
+        assert_eq!(url, format!("{site}/list#tidings-page"));
+        assert_eq!(entries(&feed).len(), 3);
+        let Ok(Fetch::Feed { feed: again, .. }) = fetch_feed(&url, None, None) else {
+            panic!("refresh failed")
+        };
+        assert_eq!(entries(&again), entries(&feed));
+        assert!(fetch_feed(&format!("{site}/list"), None, None).is_err());
+        assert_eq!(
+            discover(&format!("{site}/plain")).map(|(u, _)| u),
+            Err(NO_FEED.into())
+        );
+        assert_eq!(
+            fetch_feed(&format!("{site}/plain#tidings-page"), None, None).map(|_| ()),
+            Err(NO_FEED.into())
+        );
     }
 
     #[test]
