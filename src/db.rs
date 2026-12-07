@@ -410,6 +410,10 @@ x</content></entry></feed>"#;
         assert_eq!(store(&db, fid, &page(3)).unwrap().len(), 3);
         assert!(store(&db, fid, &page(3)).unwrap().is_empty());
         assert_eq!(store(&db, fid, &page(4)).unwrap().len(), 1);
+        let title: String = db
+            .query_row("select title from feeds", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, "x.org");
     }
 
     #[test]

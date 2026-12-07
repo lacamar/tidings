@@ -292,13 +292,16 @@ pub fn parse_feed(data: &[u8], base: Option<&str>) -> Result<Feed, String> {
 }
 
 pub fn fetch_feed(url: &str, etag: Option<&str>, modified: Option<&str>) -> Result<Fetch, String> {
-    let mut headers = vec![(
-        "Accept",
-        "application/atom+xml,application/rdf+xml,application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.1",
-    )];
+    let source = page_source(url);
+    let mut headers = Vec::new();
+    if source.is_none() {
+        headers.push((
+            "Accept",
+            "application/atom+xml,application/rdf+xml,application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.1",
+        ));
+    }
     headers.extend(etag.map(|e| ("If-None-Match", e)));
     headers.extend(modified.map(|m| ("If-Modified-Since", m)));
-    let source = page_source(url);
     let limit = if source.is_some() {
         2_000_000
     } else {
@@ -515,17 +518,20 @@ fn page_source(url: &str) -> Option<String> {
 }
 
 pub fn scrape(base: &str, html: &str) -> Option<Feed> {
-    let here = url::Url::parse(base).ok()?;
+    let mut here = url::Url::parse(base).ok()?;
+    here.set_fragment(None);
     let doc = kuchikiki::parse_html().one(html);
     let title = doc
         .select_first("title")
         .map(|t| t.text_contents().trim().to_owned())
-        .unwrap_or_default();
+        .ok()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| host(&here).to_owned());
     for el in doc.select(DROP).unwrap().collect::<Vec<_>>() {
         el.as_node().detach();
     }
     let mut seen = HashSet::new();
-    let entries: Vec<String> = doc
+    let mut entries: Vec<String> = doc
         .select("a[href]")
         .unwrap()
         .filter_map(|a| {
@@ -539,7 +545,7 @@ pub fn scrape(base: &str, html: &str) -> Option<Feed> {
             let keep = text.chars().count() >= MIN_TITLE
                 && matches!(link.scheme(), "http" | "https")
                 && host(&link) == host(&here)
-                && link.path() != here.path()
+                && link != here
                 && seen.insert(link.to_string());
             keep.then(|| {
                 let link = escape(link.as_str());
@@ -553,6 +559,7 @@ pub fn scrape(base: &str, html: &str) -> Option<Feed> {
     if entries.len() < MIN_ENTRIES {
         return None;
     }
+    entries.reverse();
     let atom = format!(
         r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>{}</title><link href="{}"/>{}</feed>"#,
         escape(&title),
@@ -929,6 +936,7 @@ mod tests {
 <h2><a href="https://other.org/posts/third">Offsite long headline of the day</a></h2>
 <h2><a href="/posts/short">Short</a></h2>
 <h2><a href="/list">This listing page itself, again</a></h2>
+<h2><a href="/list?id=7">Query routed long headline of the day</a></h2>
 <h2><a href="mailto:a@b.org">Mail us about the long headlines</a></h2>
 <h2><a href="/posts/fourth">  Fourth   long headline
 of the day</a></h2>
@@ -950,16 +958,20 @@ of the day</a></h2>
             entries(&feed),
             [
                 (
-                    "https://x.org/posts/first-long-headline?x=1&y=2".into(),
-                    "First long headline of the day".into()
+                    "https://x.org/posts/fourth".into(),
+                    "Fourth long headline of the day".into()
+                ),
+                (
+                    "https://x.org/list?id=7".into(),
+                    "Query routed long headline of the day".into()
                 ),
                 (
                     "https://x.org/posts/second".into(),
                     "Second long headline of the day".into()
                 ),
                 (
-                    "https://x.org/posts/fourth".into(),
-                    "Fourth long headline of the day".into()
+                    "https://x.org/posts/first-long-headline?x=1&y=2".into(),
+                    "First long headline of the day".into()
                 ),
             ]
         );
@@ -973,7 +985,7 @@ of the day</a></h2>
             panic!("not a feed")
         };
         assert_eq!(url, format!("{site}/list#tidings-page"));
-        assert_eq!(entries(&feed).len(), 3);
+        assert_eq!(entries(&feed).len(), 4);
         let Ok(Fetch::Feed { feed: again, .. }) = fetch_feed(&url, None, None) else {
             panic!("refresh failed")
         };
