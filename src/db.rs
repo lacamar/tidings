@@ -105,9 +105,21 @@ pub fn open_db(path: &str, rules: Rules) -> rusqlite::Result<Connection> {
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |ctx| Ok(plain(&ctx.get::<Option<String>>(0)?.unwrap_or_default())),
     )?;
+    db.create_scalar_function(
+        "web",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(is_web(&ctx.get::<String>(0)?)),
+    )?;
     db.execute(
         "update items set nlink = norm_link(link) where nlink is null and link is not null",
         [],
+    )?;
+    db.execute_batch(
+        "update items set link = null where link is not null and not web(link);
+        update items set image = null where image is not null and not web(image);
+        update items set media = null, media_type = null where media is not null and not web(media);
+        update feeds set site = null where site is not null and not web(site);",
     )?;
     db.execute(
         "update items set dup = null where dup in (select d.id from items d where d.feed_id = items.feed_id)",
@@ -163,6 +175,11 @@ pub fn link_of(links: &[feed_rs::model::Link]) -> Option<&str> {
         .iter()
         .find(|l| l.rel.as_deref().is_none_or(|r| r == "alternate"))
         .map(|l| l.href.as_str())
+        .filter(|u| is_web(u))
+}
+
+pub fn is_web(u: &str) -> bool {
+    url::Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
 }
 
 static IMG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<img[^>]+src=["']([^"']+)"#).unwrap());
@@ -179,11 +196,12 @@ pub fn image_of(e: &Entry, content: &str) -> Option<String> {
             .and(c.url.as_ref())
             .map(|u| u.to_string())
     });
-    if let Some(u) = thumbs.chain(images).find(|u| !u.is_empty()) {
+    if let Some(u) = thumbs.chain(images).find(|u| is_web(u)) {
         return Some(u);
     }
     IMG.captures(content)
         .map(|m| urljoin(link_of(&e.links).unwrap_or(""), &htmlize::unescape(&m[1])))
+        .filter(|u| is_web(u))
 }
 
 pub fn media_of(e: &Entry) -> (Option<String>, Option<String>) {
@@ -198,8 +216,10 @@ pub fn media_of(e: &Entry) -> (Option<String>, Option<String>) {
         .flat_map(|m| &m.content)
         .find_map(|c| {
             let ty = c.content_type.as_ref()?.ty().as_str().to_owned();
-            matches!(ty.as_str(), "audio" | "video")
-                .then_some((Some(c.url.as_ref()?.to_string()), Some(ty)))
+            matches!(ty.as_str(), "audio" | "video").then_some((
+                Some(c.url.as_ref().filter(|u| is_web(u.as_str()))?.to_string()),
+                Some(ty),
+            ))
         })
         .unwrap_or((None, None))
 }
@@ -541,6 +561,63 @@ x</content></entry></feed>"#;
             .collect();
         let backlog = RSS.replace("</channel>", &(items + "</channel>"));
         assert_eq!(store(&db, fid, &feed(&backlog)).unwrap().len(), 10);
+    }
+
+    #[test]
+    fn stores_only_web_urls() {
+        let db = mem();
+        let fid = add(&db, "u", None);
+        let xml = r#"<?xml version="1.0"?><rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>T</title><link>smb://evil/share</link>
+<item><guid>a</guid><title>A</title><link>file:///etc/passwd</link><media:thumbnail url="file:///x.png"/><enclosure url="smb://evil/a.mp3" type="audio/mpeg" length="1"/></item>
+<item><guid>b</guid><title>B</title><link>HTTPS://x.org/b</link><description>&lt;img src="javascript:alert(1)"&gt;</description></item>
+</channel></rss>"#;
+        store(&db, fid, &feed(xml)).unwrap();
+        let rows: Vec<[Option<String>; 3]> = db
+            .prepare("select link, image, media from items order by guid")
+            .unwrap()
+            .query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                [None, None, None],
+                [Some("https://x.org/b".into()), None, None]
+            ]
+        );
+        let site: Option<String> = db
+            .query_row("select site from feeds", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(site, None);
+    }
+
+    #[test]
+    fn open_clears_stored_non_web_urls() {
+        let path = std::env::temp_dir().join(format!("tidings-web-{}.db", std::process::id()));
+        let path = path.to_str().unwrap();
+        let db = open_db(path, Rules::default()).unwrap();
+        let fid = add(&db, "u", None);
+        db.execute("update feeds set site = 'file:///'", [])
+            .unwrap();
+        db.execute(
+            "insert into items(feed_id, guid, link, image, media, media_type) values(?, 'g', 'smb://a', 'https://x.org/i.png', 'file:///a', 'audio')",
+            [fid],
+        )
+        .unwrap();
+        drop(db);
+        let db = open_db(path, Rules::default()).unwrap();
+        let row: [Option<String>; 5] = db
+            .query_row("select link, image, media, media_type, site from items join feeds on feeds.id = feed_id", [], |r| {
+                Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?])
+            })
+            .unwrap();
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(
+            row,
+            [None, Some("https://x.org/i.png".into()), None, None, None]
+        );
     }
 
     #[test]
