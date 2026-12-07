@@ -123,6 +123,32 @@ pub fn prune(db: &Connection, before: i64) -> rusqlite::Result<usize> {
     )
 }
 
+pub struct Health {
+    pub id: i64,
+    pub title: String,
+    pub error: Option<String>,
+    pub checked: Option<i64>,
+    pub latest: Option<i64>,
+}
+
+pub fn health(db: &Connection) -> rusqlite::Result<Vec<Health>> {
+    db.prepare(
+        "select f.id, coalesce(f.name, f.title, f.url), nullif(f.error, ''), nullif(f.fetched, 0), max(i.published)
+         from feeds f left join items i on i.feed_id = f.id group by f.id
+         order by f.error is null or f.error = '', max(i.published) is not null, max(i.published), 2 collate nocase",
+    )?
+    .query_map([], |r| {
+        Ok(Health {
+            id: r.get(0)?,
+            title: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            error: r.get(2)?,
+            checked: r.get(3)?,
+            latest: r.get(4)?,
+        })
+    })?
+    .collect()
+}
+
 pub enum Fetch {
     NotModified,
     Feed {
@@ -640,5 +666,32 @@ x</content></entry></feed>"#;
         assert!(rx.is_match("a FOO b") && rx.is_match("x #bar") && rx.is_match("##bar"));
         assert!(rx.is_match("foo") && rx.is_match("(foo)") && !rx.is_match("éfoo!"));
         assert!(!rx.is_match("food") && !rx.is_match("a#barb") && !rx.is_match("x#bar"));
+    }
+
+    #[test]
+    fn health_lists_failing_then_silent_then_stalest_feeds_first() {
+        let db = mem();
+        let recent = add(&db, "recent", Some(5));
+        let old = add(&db, "old", None);
+        let empty = add(&db, "empty", Some(0));
+        let broken = add(&db, "broken", Some(7));
+        db.execute("update feeds set error = 'HTTP 404' where id = ?", [broken])
+            .unwrap();
+        for (fid, published) in [(recent, 300), (recent, 200), (old, 100), (broken, 400)] {
+            db.execute(
+                "insert into items(feed_id, guid, published) values(?, ?, ?)",
+                params![fid, published.to_string(), published],
+            )
+            .unwrap();
+        }
+        let rows = health(&db).unwrap();
+        let order: Vec<i64> = rows.iter().map(|h| h.id).collect();
+        assert_eq!(order, [broken, empty, old, recent]);
+        assert_eq!(rows[0].error.as_deref(), Some("HTTP 404"));
+        assert_eq!(rows[1].checked, None);
+        assert_eq!(rows[1].latest, None);
+        assert_eq!(rows[3].checked, Some(5));
+        assert_eq!(rows[3].latest, Some(300));
+        assert_eq!(rows[2].title, "old");
     }
 }

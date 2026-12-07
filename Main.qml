@@ -217,7 +217,7 @@ ApplicationWindow {
     QtObject {
         id: keys
         readonly property bool ok: !search.activeFocus && !(win.cur && win.cur.web) && !addDialog.visible
-                                   && !renameDialog.visible && !removeDialog.visible && !helpDialog.visible && !folderDialog.visible && !muteDialog.visible
+                                   && !renameDialog.visible && !removeDialog.visible && !helpDialog.visible && !folderDialog.visible && !muteDialog.visible && !healthDialog.visible
     }
 
     component SmoothWheel: WheelHandler {
@@ -1035,6 +1035,7 @@ ApplicationWindow {
             }
         }
         Entry { text: "Mute Filters…"; onTriggered: muteDialog.openFor("", {}) }
+        Entry { text: "Feed Health…"; onTriggered: healthDialog.open() }
         Sep {}
         Entry {
             text: "Run in Background at Login"
@@ -1411,6 +1412,54 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 PillButton { text: "Done"; onClicked: muteDialog.close() }
                 PillButton { primary: true; text: "Mute"; enabled: word.text.trim(); onClicked: muteDialog.submit() }
+            }
+        }
+    }
+
+    Sheet {
+        id: healthDialog
+        property var rows: []
+        onAboutToShow: rows = app.feedHealth()
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 14
+            Label { text: "Feed Health"; font.pixelSize: 18; font.weight: Font.Bold }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, win.height - 220)
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: parent.width
+                    spacing: 10
+                    Repeater {
+                        model: healthDialog.rows
+                        ItemDelegate {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            padding: 4
+                            background: null
+                            onClicked: { app.feedId = modelData.id; healthDialog.close() }
+                            contentItem: ColumnLayout {
+                                spacing: 0
+                                Label { Layout.fillWidth: true; text: modelData.title; elide: Text.ElideRight }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: modelData.error ? "Couldn't update: " + modelData.error
+                                          : [modelData.latest ? "Last article " + modelData.latest : "No articles",
+                                             modelData.checked ? "checked " + modelData.checked : "never checked"].join(" · ")
+                                    color: modelData.error ? "#e01b24" : win.sub
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.topMargin: 4
+                Item { Layout.fillWidth: true }
+                PillButton { text: "Done"; onClicked: healthDialog.close() }
             }
         }
     }

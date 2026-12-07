@@ -707,6 +707,21 @@ impl App {
         to_qvariant(&Value::Array(self.mutes.clone()))
     }
 
+    pub fn feed_health(&self) -> QVariant {
+        let rows = db::health(self.db())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|h| {
+                json!({
+                    "id": h.id, "title": h.title, "error": h.error.unwrap_or_default(),
+                    "checked": h.checked.map(when).unwrap_or_default(),
+                    "latest": h.latest.map(day).unwrap_or_default(),
+                })
+            })
+            .collect();
+        to_qvariant(&Value::Array(rows))
+    }
+
     pub fn get_feed_title(&self) -> QString {
         if !self.folder.is_empty() {
             return QString::from(&self.folder);

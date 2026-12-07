@@ -223,6 +223,9 @@ pub mod qobject {
         #[cxx_name = "nextUnread"]
         fn next_unread(self: &App, iid: i32) -> QVariant;
         #[qinvokable]
+        #[cxx_name = "feedHealth"]
+        fn feed_health(self: &App) -> QVariant;
+        #[qinvokable]
         #[cxx_name = "nextFeed"]
         fn next_feed(self: &App) -> i32;
         #[qinvokable]
