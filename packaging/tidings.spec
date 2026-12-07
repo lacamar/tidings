@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.4.0
+Version:        0.4.1
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,11 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Mon Dec 07 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.1-1
+- cargo update of semver-compatible deps (ammonia 4.2.6, clap 4.6.10, rustls 0.23.48, regex 1.13.2, et
+- ureq held at 3.5.2 because 3.6.0 adds aws-lc-rs
+- just lint and just test pass
+
 * Mon Dec 07 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.0-1
 - Dup check now matches only items from other feeds
 - same-feed dup marks cleared on open
