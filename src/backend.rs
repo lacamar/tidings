@@ -98,14 +98,28 @@ fn wants() -> PathBuf {
         .join("systemd/user/graphical-session.target.wants/tidings.service")
 }
 
-fn palette_base(dark: bool) -> Map<String, Value> {
-    let v = if dark {
-        json!({"bg": "#1c1c1f", "side": "#151517", "raised": "#2a2a2e", "fg": "#f2f2f4", "sub": "#9d9da6", "line": "#2b2b30"})
+fn row<const N: usize>(pairs: [(&str, Value); N]) -> Row {
+    pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+}
+
+fn palette_base(dark: bool) -> Row {
+    let [bg, side, raised, fg, sub, line] = if dark {
+        [
+            "#1c1c1f", "#151517", "#2a2a2e", "#f2f2f4", "#9d9da6", "#2b2b30",
+        ]
     } else {
-        json!({"bg": "#ffffff", "side": "#f4f4f6", "raised": "#ffffff", "fg": "#1b1b20", "sub": "#6c6c76", "line": "#e6e6ea"})
+        [
+            "#ffffff", "#f4f4f6", "#ffffff", "#1b1b20", "#6c6c76", "#e6e6ea",
+        ]
     };
-    let Value::Object(m) = v else { unreachable!() };
-    m
+    row([
+        ("bg", bg.into()),
+        ("side", side.into()),
+        ("raised", raised.into()),
+        ("fg", fg.into()),
+        ("sub", sub.into()),
+        ("line", line.into()),
+    ])
 }
 
 fn when(ts: i64) -> String {
@@ -419,14 +433,7 @@ impl App {
     pub fn load_theme(mut self: Pin<&mut Self>) {
         let custom = std::fs::read(theme_path())
             .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .and_then(|v| {
-                if let Value::Object(m) = v {
-                    Some(m)
-                } else {
-                    None
-                }
-            })
+            .and_then(|b| serde_json::from_slice::<Row>(&b).ok())
             .unwrap_or_default();
         self.as_mut().r().custom = custom;
         self.theme_changed();
@@ -791,8 +798,19 @@ impl App {
             .query_row("select count(*) from items where starred", [], |r| r.get(0))
             .unwrap_or(0);
         let blank = |id: i64, title: &str, unread: i64| {
-            json!({"id": id, "title": title, "unread": unread, "web": 0, "icon": "", "error": "", "notify": 1,
-                   "url": "", "site": "", "folder": "", "full": 0})
+            row([
+                ("id", id.into()),
+                ("title", title.into()),
+                ("unread", unread.into()),
+                ("web", 0.into()),
+                ("icon", "".into()),
+                ("error", "".into()),
+                ("notify", 1.into()),
+                ("url", "".into()),
+                ("site", "".into()),
+                ("folder", "".into()),
+                ("full", 0.into()),
+            ])
         };
         let mut rows = vec![
             blank(0, "All Articles", counts.values().sum()),
@@ -807,27 +825,24 @@ impl App {
                 s.query_map([], |r| {
                     let id: i64 = r.get(0)?;
                     let text = |i| r.get::<_, Option<String>>(i).map(Option::unwrap_or_default);
-                    Ok(json!({
-                        "id": id, "title": text(1)?, "unread": counts.get(&id).copied().unwrap_or(0),
-                        "web": r.get::<_, Option<i64>>(2)?, "icon": text(3)?, "error": text(4)?,
-                        "notify": r.get::<_, Option<i64>>(5)?, "url": text(6)?, "site": text(7)?,
-                        "folder": text(8)?, "full": r.get::<_, Option<i64>>(9)?,
-                    }))
+                    Ok(row([
+                        ("id", id.into()),
+                        ("title", text(1)?.into()),
+                        ("unread", counts.get(&id).copied().unwrap_or(0).into()),
+                        ("web", r.get::<_, Option<i64>>(2)?.into()),
+                        ("icon", text(3)?.into()),
+                        ("error", text(4)?.into()),
+                        ("notify", r.get::<_, Option<i64>>(5)?.into()),
+                        ("url", text(6)?.into()),
+                        ("site", text(7)?.into()),
+                        ("folder", text(8)?.into()),
+                        ("full", r.get::<_, Option<i64>>(9)?.into()),
+                    ]))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()
             })
             .unwrap_or_default();
         rows.extend(feeds);
-        let rows: Vec<Row> = rows
-            .into_iter()
-            .filter_map(|v| {
-                if let Value::Object(m) = v {
-                    Some(m)
-                } else {
-                    None
-                }
-            })
-            .collect();
         let mut folders = Map::new();
         for r in &rows {
             if let Some(f) = r["folder"].as_str().filter(|f| !f.is_empty()) {
@@ -887,21 +902,36 @@ impl App {
             .prepare(&q)
             .and_then(|mut s| {
                 s.query_map(params_from_iter(&args), |r| {
-                    let text = |k: &str| r.get::<_, Option<String>>(k).map(Option::unwrap_or_default);
+                    let text =
+                        |k: &str| r.get::<_, Option<String>>(k).map(Option::unwrap_or_default);
                     let published: i64 = r.get::<_, Option<i64>>("published")?.unwrap_or(0);
-                    let Value::Object(m) = json!({
-                        "id": r.get::<_, i64>("id")?, "feed_id": r.get::<_, Option<i64>>("feed_id")?,
-                        "title": plain(&text("title")?), "feed": text("feed_title")?,
-                        "preview": plain(&text("body")?).chars().take(300).collect::<String>(),
-                        "image": text("image")?, "when": when(published), "day": day(published),
-                        "read": r.get::<_, Option<i64>>("read")?, "starred": r.get::<_, Option<i64>>("starred")?,
-                        "link": text("link")?, "web": r.get::<_, Option<i64>>("web")?, "media": text("media_type")?,
-                        "hidden": r.get::<_, Option<bool>>("hidden")?.unwrap_or(false),
-                        "updated": r.get::<_, bool>("updated")?,
-                    }) else {
-                        unreachable!()
-                    };
-                    Ok(m)
+                    Ok(row([
+                        ("id", r.get::<_, i64>("id")?.into()),
+                        ("feed_id", r.get::<_, Option<i64>>("feed_id")?.into()),
+                        ("title", plain(&text("title")?).into()),
+                        ("feed", text("feed_title")?.into()),
+                        (
+                            "preview",
+                            plain(&text("body")?)
+                                .chars()
+                                .take(300)
+                                .collect::<String>()
+                                .into(),
+                        ),
+                        ("image", text("image")?.into()),
+                        ("when", when(published).into()),
+                        ("day", day(published).into()),
+                        ("read", r.get::<_, Option<i64>>("read")?.into()),
+                        ("starred", r.get::<_, Option<i64>>("starred")?.into()),
+                        ("link", text("link")?.into()),
+                        ("web", r.get::<_, Option<i64>>("web")?.into()),
+                        ("media", text("media_type")?.into()),
+                        (
+                            "hidden",
+                            r.get::<_, Option<bool>>("hidden")?.unwrap_or(false).into(),
+                        ),
+                        ("updated", r.get::<_, bool>("updated")?.into()),
+                    ]))
                 })?
                 .collect()
             })
@@ -1722,8 +1752,17 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Pool, mpsc};
+    use super::{Duration, Pool, mpsc, palette_base};
     use crate::web::as_html;
+
+    #[test]
+    fn palette_base_has_theme_colors() {
+        let dark = palette_base(true);
+        assert_eq!(dark.len(), 6);
+        assert_eq!(dark["bg"], "#1c1c1f");
+        assert_eq!(dark["line"], "#2b2b30");
+        assert_eq!(palette_base(false)["fg"], "#1b1b20");
+    }
 
     #[test]
     fn pool_runs_jobs_concurrently() {
