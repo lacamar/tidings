@@ -88,6 +88,8 @@ pub fn open_db(path: &str, rules: Rules) -> rusqlite::Result<Connection> {
         ("items", "muted integer default 0"),
         ("highlights", "start integer"),
         ("items", "prev text"),
+        ("items", "remote text"),
+        ("items", "dirty integer default 0"),
     ] {
         let _ = db.execute(&format!("alter table {table} add column {col}"), []);
     }

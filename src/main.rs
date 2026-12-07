@@ -3,6 +3,7 @@ mod blocker;
 mod bridge;
 mod bus;
 mod db;
+mod greader;
 mod models;
 mod shim;
 mod text;

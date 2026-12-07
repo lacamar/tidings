@@ -14,7 +14,7 @@ use crate::text::{escape, plain, text_html};
 
 pub const UA: &str = "Mozilla/5.0 (X11; Linux) Tidings/0.1";
 
-static AGENT: LazyLock<Agent> = LazyLock::new(|| {
+pub static AGENT: LazyLock<Agent> = LazyLock::new(|| {
     Agent::config_builder()
         .user_agent(UA)
         .http_status_as_error(false)

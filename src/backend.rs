@@ -18,6 +18,7 @@ use zbus::zvariant::Value as DValue;
 use crate::bridge::qobject::{App, RowModel};
 use crate::bus::{Bus, Setting, Signal};
 use crate::db::{self, Fetch, KEEP_DAYS, Rule, Rules, now};
+use crate::greader;
 use crate::models::{FEED_KEYS, ITEM_KEYS, Row, id, to_qvariant};
 use crate::shim::{self, Fmt, fmt};
 use crate::text::{capitalize, escape, plain, read_opml, summary, thin, write_opml};
@@ -226,6 +227,7 @@ pub struct Backend {
     mutes: Vec<Value>,
     cosmetic: String,
     reload_gen: u64,
+    syncing: bool,
 }
 
 impl Default for Backend {
@@ -266,6 +268,7 @@ impl Default for Backend {
             mutes: Vec::new(),
             cosmetic: String::new(),
             reload_gen: 0,
+            syncing: false,
         }
     }
 }
@@ -540,7 +543,7 @@ impl App {
     fn expire_old(&self) {
         if self.expire != 0 {
             let _ = self.db().execute(
-                "update items set read = 1 where not read and not starred and published < ?",
+                "update items set read = 1, dirty = 1 where not read and not starred and published < ?",
                 [now() - self.expire * 86400],
             );
         }
@@ -597,7 +600,10 @@ impl App {
         let run = || -> rusqlite::Result<()> {
             let tx = db.unchecked_transaction()?;
             for i in ids {
-                tx.execute("update items set read = ? where id = ?", params![read, i])?;
+                tx.execute(
+                    "update items set read = ?, dirty = 1 where id = ?",
+                    params![read, i],
+                )?;
             }
             tx.commit()
         };
@@ -970,7 +976,7 @@ impl App {
 
     fn patch(mut self: Pin<&mut Self>, iid: i64, col: &str, v: bool) {
         let _ = self.db().execute(
-            &format!("update items set {col} = ? where id = ?"),
+            &format!("update items set {col} = ?, dirty = 1 where id = ?"),
             params![v, iid],
         );
         if col == "read" && v {
@@ -1412,6 +1418,41 @@ impl App {
     }
 
     pub fn refresh(mut self: Pin<&mut Self>) {
+        self.as_mut().sync();
+        self.fetch_all();
+    }
+
+    fn sync(mut self: Pin<&mut Self>) {
+        let Some(account) =
+            std::fs::read_to_string(xdg("XDG_CONFIG_HOME", ".config").join("tidings/freshrss"))
+                .ok()
+                .and_then(|t| greader::Account::parse(&t))
+        else {
+            return;
+        };
+        if std::mem::replace(&mut self.as_mut().r().syncing, true) {
+            return;
+        }
+        let changes = greader::changes(self.db()).unwrap_or_default();
+        self.submit(
+            move || greader::sync(&account, changes),
+            |mut app, res| {
+                app.as_mut().r().syncing = false;
+                match res.and_then(|p| greader::apply(app.db(), &p).map_err(|e| e.to_string())) {
+                    Ok(added) => {
+                        if added > 0 {
+                            app.as_mut().fetch_all();
+                        }
+                        app.as_mut().load_feeds();
+                        app.load_items(false);
+                    }
+                    Err(e) => eprintln!("freshrss: {e}"),
+                }
+            },
+        );
+    }
+
+    fn fetch_all(mut self: Pin<&mut Self>) {
         let feeds: Vec<FeedRow> = self
             .db()
             .prepare(

@@ -10,6 +10,10 @@ RSS and Atom reader built with Qt Quick.
 
     tidings
 
+## FreshRSS sync
+
+Put the API URL (`https://host/api/greader.php`), user and API password, one per line, in `~/.config/tidings/freshrss`.
+
 ## Development
 
     just test
