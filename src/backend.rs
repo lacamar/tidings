@@ -803,10 +803,7 @@ impl App {
 
     fn load_feeds(mut self: Pin<&mut Self>) {
         let db = self.db();
-        let counts: HashMap<i64, i64> = db
-            .prepare("select coalesce(feed_id, 0), count(*) from items where not read and dup is null and not muted group by feed_id")
-            .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
-            .unwrap_or_default();
+        let counts = db::unread_counts(db).unwrap_or_default();
         let saved: i64 = db
             .query_row("select count(*) from items where starred", [], |r| r.get(0))
             .unwrap_or(0);

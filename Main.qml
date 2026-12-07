@@ -882,6 +882,7 @@ ApplicationWindow {
                 spacing: 2
                 Item { Layout.fillWidth: true }
                 Rectangle {
+                    visible: !!win.cur && win.cur.feed_id !== null
                     Layout.rightMargin: 8
                     implicitWidth: modes.implicitWidth + 6
                     implicitHeight: 32

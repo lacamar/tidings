@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, RwLock};
 
 use feed_rs::model::{Entry, Feed};
@@ -135,6 +135,14 @@ pub fn prune(db: &Connection, before: i64) -> rusqlite::Result<usize> {
         "delete from items where read and not starred and published < ? and id not in (select item_id from highlights)",
         [before],
     )
+}
+
+pub fn unread_counts(db: &Connection) -> rusqlite::Result<HashMap<i64, i64>> {
+    db.prepare(
+        "select coalesce(feed_id, 0), count(*) from items where not read and dup is null and not muted group by feed_id",
+    )?
+    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+    .collect()
 }
 
 pub fn save_later(db: &Connection, later: &Later) -> rusqlite::Result<i64> {
@@ -847,6 +855,18 @@ x</content></entry></feed>"#;
             .query_row("select count(*) from items", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn unread_counts_put_saved_links_under_zero() {
+        let db = mem();
+        let fid = add(&db, "u", None);
+        store(&db, fid, &feed(RSS)).unwrap();
+        save_later(&db, &later("https://y.org/post")).unwrap();
+        assert_eq!(
+            unread_counts(&db).unwrap(),
+            HashMap::from([(fid, 2), (0, 1)])
+        );
     }
 
     #[test]
