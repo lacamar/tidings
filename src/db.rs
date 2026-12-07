@@ -109,6 +109,10 @@ pub fn open_db(path: &str, rules: Rules) -> rusqlite::Result<Connection> {
         "update items set nlink = norm_link(link) where nlink is null and link is not null",
         [],
     )?;
+    db.execute(
+        "update items set dup = null where dup in (select d.id from items d where d.feed_id = items.feed_id)",
+        [],
+    )?;
     Ok(db)
 }
 
@@ -275,9 +279,9 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
         let title = title.unwrap_or("");
         let dup: Option<i64> = tx
             .query_row(
-                "select id from items where id != ? and (nlink = ? or (? and title = ? collate nocase and abs(published - ?) < 259200))
+                "select id from items where feed_id != ? and (nlink = ? or (? and title = ? collate nocase and abs(published - ?) < 259200))
                  order by id limit 1",
-                params![i, nl, title.split_whitespace().count() >= 4, title, pub_],
+                params![feed_id, nl, title.split_whitespace().count() >= 4, title, pub_],
                 |r| r.get(0),
             )
             .optional()?;
@@ -555,6 +559,8 @@ x</content></entry></feed>"#;
                 ("9", "Other title", "https://ex.com/news/1/"),
                 ("8", "big news about the thing", "https://other.org/x"),
                 ("7", "Fresh", "https://ex.com/f"),
+                ("6", "Episode one", "https://pod.org/"),
+                ("5", "Episode two", "https://pod.org/"),
             ]),
         )
         .unwrap();
@@ -568,12 +574,40 @@ x</content></entry></feed>"#;
         got.sort();
         let want = [
             ("Big news about the thing", false, 0),
+            ("Episode one", false, 0),
+            ("Episode two", false, 0),
             ("Fresh", false, 0),
             ("Other title", true, 0),
             ("Weekly giveaway", false, 1),
             ("big news about the thing", true, 0),
         ];
         assert_eq!(got, want.map(|(t, d, m)| (t.to_owned(), d, m)));
+    }
+
+    #[test]
+    fn open_clears_same_feed_dups() {
+        let path = std::env::temp_dir().join(format!("tidings-dup-{}.db", std::process::id()));
+        let path = path.to_str().unwrap();
+        let db = open_db(path, Rules::default()).unwrap();
+        let (a, b) = (add(&db, "a", Some(1)), add(&db, "b", Some(1)));
+        db.execute(
+            "insert into items(id, feed_id, guid, title, published) values(1, ?1, 'x', 'x', 0), (2, ?1, 'y', 'y', 0), (3, ?2, 'z', 'z', 0)",
+            params![a, b],
+        )
+        .unwrap();
+        db.execute("update items set dup = 1 where id in (2, 3)", [])
+            .unwrap();
+        drop(db);
+        let db = open_db(path, Rules::default()).unwrap();
+        let dups: Vec<i64> = db
+            .prepare("select id from items where dup is not null")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(dups, [3]);
     }
 
     #[test]
