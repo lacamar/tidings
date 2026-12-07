@@ -274,6 +274,10 @@ fn queue(qt: &CxxQtThread<App>, f: impl FnOnce(Pin<&mut App>) + Send + 'static) 
     qt.queue(f).is_ok()
 }
 
+fn guarded<T>(job: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|_| Err("job panicked".into()))
+}
+
 fn every(qt: CxxQtThread<App>, period: Duration, f: fn(Pin<&mut App>)) {
     std::thread::spawn(move || {
         loop {
@@ -312,13 +316,13 @@ impl App {
 
     fn submit<T: Send + 'static>(
         &self,
-        job: impl FnOnce() -> T + Send + 'static,
-        done: impl FnOnce(Pin<&mut App>, T) + Send + 'static,
+        job: impl FnOnce() -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(Pin<&mut App>, Result<T, String>) + Send + 'static,
     ) {
         let qt = self.qt_thread();
         if let Some(p) = &self.pool {
             let _ = p.0.send(Box::new(move || {
-                let r = job();
+                let r = guarded(job);
                 queue(&qt, move |app| done(app, r));
             }));
         }
@@ -356,10 +360,13 @@ impl App {
         r.font = format!("\"{}\"", shim::ui_font());
         self.as_mut().load_mutes(true);
         self.submit(
-            move || crate::blocker::load(&lists),
-            |mut app, js| {
-                app.as_mut().r().cosmetic = js;
-                app.cosmetic_changed();
+            move || Ok(crate::blocker::load(&lists)),
+            |mut app, js| match js {
+                Ok(js) => {
+                    app.as_mut().r().cosmetic = js;
+                    app.cosmetic_changed();
+                }
+                Err(e) => eprintln!("blocklist: {e}"),
             },
         );
         let qt = self.qt_thread();
@@ -1289,7 +1296,10 @@ impl App {
                         .execute("update feeds set icon = ? where id = ?", params![path, fid]);
                     app.as_mut().load_feeds();
                 }
-                Err(e) => eprintln!("icon {fid}: {e}"),
+                Err(e) => {
+                    app.as_mut().r().iconing.remove(&fid);
+                    eprintln!("icon {fid}: {e}");
+                }
             },
         );
     }
@@ -1752,7 +1762,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Pool, mpsc, palette_base};
+    use super::{Duration, Pool, guarded, mpsc, palette_base};
     use crate::web::as_html;
 
     #[test]
@@ -1762,6 +1772,15 @@ mod tests {
         assert_eq!(dark["bg"], "#1c1c1f");
         assert_eq!(dark["line"], "#2b2b30");
         assert_eq!(palette_base(false)["fg"], "#1b1b20");
+    }
+
+    #[test]
+    fn guarded_turns_panic_into_error() {
+        assert_eq!(guarded(|| Ok::<_, String>(1)), Ok(1));
+        assert_eq!(
+            guarded(|| -> Result<i32, String> { panic!("boom") }),
+            Err("job panicked".into())
+        );
     }
 
     #[test]
