@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.3.6
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,30 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Mon Dec 07 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.0-1
+- Dup check now matches only items from other feeds
+- same-feed dup marks cleared on open
+- tests added
+- Feed health dialog: per-feed error, last article, last check, sorted by error then staleness
+- 304 replies now update the check time
+- Replaced four json!-then-match-into-Map round-trips in src/backend.rs with a row() helper and direct
+- added palette_base test
+- Feeds can now be made from pages with no RSS: same-site article links become entries, the feed URL g
+- submit catches job panics via guarded() and always calls done with Err
+- iconing cleared on icon error
+- Store only http/https item link, image, media and feed site
+- clear non-web URLs on open
+- follow-up tidings-70y filed
+- FreshRSS Google Reader API sync: config file credentials, pull subscriptions, two-way read/starred w
+- follow-ups tidings-83h, tidings-0pw, tidings-i6z
+- Blocklist keeps the cached file when a refresh fails
+- downloads are written atomically
+- empty and non-2xx bodies are rejected
+- Read-later queue: Ctrl+L / 'Read Later…' saves any web link (title, body, image) as a starred item w
+- one item per link, an existing feed item with the same link gets starred
+- list and reader show items with no feed
+- unread counts include them
+
 * Mon Dec 07 2026 Lachlan Marie <lchlnm@pm.me> - 0.3.6-1
 - Keep article text around long quotes (Phoronix)
 
