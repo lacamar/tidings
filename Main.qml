@@ -1438,7 +1438,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             padding: 4
                             background: null
-                            onClicked: { app.feedId = modelData.id; healthDialog.close() }
+                            onClicked: { win.selectFeed(modelData.id); healthDialog.close() }
                             contentItem: ColumnLayout {
                                 spacing: 0
                                 Label { Layout.fillWidth: true; text: modelData.title; elide: Text.ElideRight }

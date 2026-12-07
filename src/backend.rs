@@ -714,7 +714,7 @@ impl App {
             .map(|h| {
                 json!({
                     "id": h.id, "title": h.title, "error": h.error.unwrap_or_default(),
-                    "checked": h.checked.map(when).unwrap_or_default(),
+                    "checked": h.checked.map(|t| if now() - t < 86400 { when(t) } else { day(t) }).unwrap_or_default(),
                     "latest": h.latest.map(day).unwrap_or_default(),
                 })
             })

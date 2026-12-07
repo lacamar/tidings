@@ -236,6 +236,10 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
         modified,
     } = fetch
     else {
+        db.execute(
+            "update feeds set fetched = ? where id = ? and fetched",
+            params![now(), feed_id],
+        )?;
         return Ok(Vec::new());
     };
     let seen = db
@@ -693,5 +697,22 @@ x</content></entry></feed>"#;
         assert_eq!(rows[3].checked, Some(5));
         assert_eq!(rows[3].latest, Some(300));
         assert_eq!(rows[2].title, "old");
+    }
+
+    #[test]
+    fn not_modified_stamps_check_time_of_fetched_feed() {
+        let db = mem();
+        let seen = add(&db, "seen", Some(5));
+        let fresh = add(&db, "fresh", None);
+        store(&db, seen, &Fetch::NotModified).unwrap();
+        store(&db, fresh, &Fetch::NotModified).unwrap();
+        let fetched = |fid| {
+            db.query_row("select fetched from feeds where id = ?", [fid], |r| {
+                r.get::<_, Option<i64>>(0)
+            })
+            .unwrap()
+        };
+        assert!(fetched(seen).unwrap() > 5);
+        assert_eq!(fetched(fresh), None);
     }
 }
