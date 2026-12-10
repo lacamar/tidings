@@ -51,7 +51,7 @@ const STYLE: &str = r#"
 body{font:17px/1.65 var(--font),system-ui,sans-serif;color:var(--fg);max-width:40em;margin:0 auto;padding:2.5em 1.75em 4em;overflow-wrap:break-word}
 a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:.15em}
 h1{font-size:1.75em;line-height:1.25;margin:0 0 .35em;letter-spacing:-.01em}
-h1 a{color:inherit;text-decoration:none}
+h1 a,.meta a{color:inherit;text-decoration:none}
 mark{background:rgba(229,165,10,.35);color:inherit;border-radius:2px}
 mark[title]{text-decoration:underline dotted}
 ins{background:rgba(46,160,67,.25);text-decoration:none;border-radius:2px}
@@ -1072,10 +1072,11 @@ impl App {
             pos: Option<f64>,
             title: String,
             prev: Option<String>,
+            image: Option<String>,
         }
         let a = self.db().query_row(
             "select i.read, i.content, i.full, i.link, i.media_type, i.media, f.fulltext, coalesce(f.name, f.title),
-                    i.author, i.published, i.pos, i.title, i.prev
+                    i.author, i.published, i.pos, i.title, i.prev, i.image
              from items i left join feeds f on f.id = i.feed_id where i.id = ?",
             [iid],
             |r| {
@@ -1093,6 +1094,7 @@ impl App {
                     pos: r.get(10)?,
                     title: r.get::<_, Option<String>>(11)?.unwrap_or_default(),
                     prev: r.get(12)?,
+                    image: r.get::<_, Option<String>>(13)?.filter(|i| !i.is_empty()),
                 })
             },
         );
@@ -1131,7 +1133,10 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
-        let body = web::mark(&body, &marks);
+        let mut body = web::mark(&body, &marks);
+        if let Some(img) = a.image.as_deref().filter(|_| !body.contains("<img")) {
+            body += &format!("<p><img src=\"{}\"></p>", escape(img));
+        }
         let mins = (plain(&body).split(' ').filter(|w| !w.is_empty()).count() as f64 / 230.0)
             .round_ties_even() as i64;
         let mut meta: Vec<String> = Vec::new();
@@ -1163,6 +1168,17 @@ impl App {
             "" => String::new(),
             t => format!("<{t} controls preload=\"metadata\" src=\"{src}\"></{t}>"),
         };
+        let link = escape(a.link.as_deref().unwrap_or(""));
+        let title = plain(&a.title);
+        let meta = escape(&meta.join(" · "));
+        let (heading, meta) = if title.is_empty() {
+            (String::new(), format!("<a href=\"{link}\">{meta}</a>"))
+        } else {
+            (
+                format!("<h1><a href=\"{link}\">{}</a></h1>", escape(&title)),
+                meta,
+            )
+        };
         let p = self.palette();
         let s = |k: &str| {
             p.get(k)
@@ -1172,14 +1188,13 @@ impl App {
         QString::from(&format!(
             "<!doctype html><html class=\"{}\" style=\"--accent:{};--fg:{};--font:{}\"><meta charset=\"utf-8\">\
              <script>{SCRIPT}</script><style>{STYLE}</style>\
-             <h1><a href=\"{}\">{}</a></h1><div class=\"meta\">{}</div>{player}<main class=\"{}\">{body}</main>{extra}",
+             {}<div class=\"meta\">{}</div>{player}<main class=\"{}\">{body}</main>{extra}",
             if self.dark { "dark" } else { "" },
             s("accent"),
             s("fg"),
             escape(&self.font),
-            escape(a.link.as_deref().unwrap_or("")),
-            escape(&plain(&a.title)),
-            escape(&meta.join(" · ")),
+            heading,
+            meta,
             if changes { "changes" } else { "" },
         ))
     }
@@ -1549,7 +1564,7 @@ impl App {
         let rows: Vec<(String, String)> = self
             .db()
             .prepare(&format!(
-                "select i.title, coalesce(f.name, f.title, f.url) from items i join feeds f on f.id = i.feed_id
+                "select coalesce(nullif(i.title, ''), substr(i.content, 1, 300)), coalesce(f.name, f.title, f.url) from items i join feeds f on f.id = i.feed_id
                  where i.dup is null and not i.muted and i.id in ({marks}) order by i.published desc"
             ))
             .and_then(|mut s| {

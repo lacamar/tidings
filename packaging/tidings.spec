@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.4.1
+Version:        0.4.2
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,10 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Fri Dec 11 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.2-1
+- Show feed image in reader
+- No "Untitled" for title-less posts
+
 * Mon Dec 07 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.1-1
 - cargo update of semver-compatible deps (ammonia 4.2.6, clap 4.6.10, rustls 0.23.48, regex 1.13.2, et
 - ureq held at 3.5.2 because 3.6.0 adds aws-lc-rs

@@ -94,6 +94,7 @@ pub fn open_db(path: &str, rules: Rules) -> rusqlite::Result<Connection> {
         let _ = db.execute(&format!("alter table {table} add column {col}"), []);
     }
     db.execute("create index if not exists items_nlink on items(nlink)", [])?;
+    db.execute("update items set title = '' where title = 'Untitled'", [])?;
     set_mute_fn(&db, rules)?;
     db.create_scalar_function(
         "norm_link",
@@ -343,7 +344,7 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
             params![
                 feed_id,
                 guid,
-                title.unwrap_or("Untitled"),
+                title.unwrap_or(""),
                 link,
                 e.authors.first().map(|a| &a.name),
                 pub_,
@@ -359,7 +360,7 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
                  full = case when full = '' or starred or id in (select item_id from highlights) then full end,
                  muted = muted(feed_id, ?4, ?3)
                  where feed_id = ?1 and guid = ?2 and plain(content) != plain(?3)",
-                params![feed_id, guid, content, title.unwrap_or("Untitled")],
+                params![feed_id, guid, content, title.unwrap_or("")],
             )?;
             continue;
         }

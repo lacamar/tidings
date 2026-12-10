@@ -119,7 +119,7 @@ ApplicationWindow {
     height: 820
     minimumWidth: 640
     minimumHeight: 420
-    title: cur ? cur.title + " — Tidings" : "Tidings"
+    title: cur ? (cur.title || cur.feed) + " — Tidings" : "Tidings"
     color: "transparent"
     font.pixelSize: 14
     onClosing: close => { close.accepted = false; hide() }
@@ -755,6 +755,7 @@ ApplicationWindow {
                             Label {
                                 width: parent.width
                                 text: row.model.title
+                                visible: text
                                 color: row.model.read ? win.tint(win.fg, 0.62) : win.fg
                                 font.pixelSize: 15
                                 font.weight: row.model.read ? Font.Normal : Font.DemiBold
@@ -767,10 +768,10 @@ ApplicationWindow {
                                 width: parent.width
                                 text: row.model.preview
                                 visible: text
-                                color: win.sub
-                                font.pixelSize: 13
+                                color: row.model.title ? win.sub : row.model.read ? win.tint(win.fg, 0.62) : win.fg
+                                font.pixelSize: row.model.title ? 13 : 15
                                 wrapMode: Text.Wrap
-                                maximumLineCount: 2
+                                maximumLineCount: row.model.title ? 2 : 4
                                 elide: Text.ElideRight
                             }
                         }
