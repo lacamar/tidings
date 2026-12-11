@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.4.2
+Version:        0.4.3
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,13 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Fri Dec 11 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.3-1
+- Updated 13 crates in Cargo.lock
+- ureq held at 3.5.2 (3.6.0 forces aws-lc-rs)
+- no new deps
+- windows-sys 0.61.2 and unicode-width 0.2.3 kept by reverting cargo's unrelated hunks
+- r-efi 7.2.0 required by getrandom 0.4.4
+
 * Fri Dec 11 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.2-1
 - Show feed image in reader
 - No "Untitled" for title-less posts
