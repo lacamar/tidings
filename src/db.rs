@@ -264,14 +264,15 @@ pub fn media_of(e: &Entry) -> (Option<String>, Option<String>) {
         .unwrap_or((None, None))
 }
 
+fn is_html(subtype: &str) -> bool {
+    matches!(subtype, "html" | "xhtml+xml" | "xhtml")
+}
+
 fn content_of(e: &Entry) -> String {
-    let html = |ty: &mediatype::MediaTypeBuf| {
-        matches!(ty.subty().as_str(), "html" | "xhtml+xml" | "xhtml")
-    };
     if let Some(c) = &e.content
         && let Some(body) = &c.body
     {
-        return if html(&c.content_type) {
+        return if is_html(c.content_type.subty().as_str()) {
             sanitize(body)
         } else {
             as_html(body)
@@ -280,7 +281,7 @@ fn content_of(e: &Entry) -> String {
     e.summary
         .as_ref()
         .map(|s| {
-            if html(&s.content_type) {
+            if is_html(s.content_type.subty().as_str()) {
                 sanitize(&s.content)
             } else {
                 as_html(&s.content)
@@ -437,6 +438,13 @@ x</content></entry></feed>"#;
         let atom = r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>T</title>
 <entry><id>a</id><title>A</title><content type="text">&lt;script&gt;alert(1)&lt;/script&gt;&lt;b&gt;x&lt;/b&gt;</content></entry></feed>"#;
         assert_eq!(stored_content(atom), "<b>x</b>");
+    }
+
+    #[test]
+    fn sanitizes_xhtml_content() {
+        let atom = r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>T</title>
+<entry><id>a</id><title>A</title><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><b>x</b><script>alert(1)</script></div></content></entry></feed>"#;
+        assert_eq!(stored_content(atom), "<div><b>x</b></div>");
     }
 
     #[test]

@@ -2252,7 +2252,6 @@ dependencies = [
  "feed-rs",
  "htmlize",
  "kuchikiki",
- "mediatype",
  "regex",
  "roxmltree",
  "rusqlite",
