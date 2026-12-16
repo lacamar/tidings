@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.4.3
+Version:        0.4.4
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,9 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Wed Dec 16 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.4-1
+- Replaced mediatype-typed closure with is_html(&str), dropped mediatype from Cargo.toml, added xhtml 
+
 * Fri Dec 11 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.3-1
 - Updated 13 crates in Cargo.lock
 - ureq held at 3.5.2 (3.6.0 forces aws-lc-rs)
