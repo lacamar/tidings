@@ -685,7 +685,6 @@ ApplicationWindow {
                     onAtYEndChanged: if (atYEnd && count) app.more()
                     ScrollBar.vertical: ScrollBar {}
                     SmoothWheel {}
-                    add: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 220 } }
                     section.property: "day"
                     section.labelPositioning: ViewSection.InlineLabels | ViewSection.CurrentLabelAtStart
                     section.delegate: Rectangle {
@@ -711,7 +710,9 @@ ApplicationWindow {
                         required property int index
                         readonly property bool hasThumb: thumb.status === Image.Ready && thumb.implicitWidth >= 40
                         width: ListView.view.width
-                        height: Math.max(text.implicitHeight, hasThumb ? 64 : 0) + 26
+                        ListView.onPooled: visible = false
+                        ListView.onReused: visible = true
+                        height: Math.max(body.implicitHeight, hasThumb ? 64 : 0) + 26
                         opacity: row.model.hidden ? 0.45 : 1
 
                         Rectangle {
@@ -737,7 +738,7 @@ ApplicationWindow {
                         }
 
                         Column {
-                            id: text
+                            id: body
                             x: 28
                             y: 13
                             width: parent.width - x - (row.hasThumb ? 92 : 18)

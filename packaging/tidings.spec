@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.4.4
+Version:        0.4.5
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,11 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Sat Dec 19 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.5-1
+- Fix overlapping article rows
+- Fix half-faded rows
+- Remove blank line in untitled posts
+
 * Wed Dec 16 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.4-1
 - Replaced mediatype-typed closure with is_html(&str), dropped mediatype from Cargo.toml, added xhtml 
 
