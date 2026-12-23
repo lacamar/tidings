@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.4.5
+Version:        0.4.6
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,11 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Wed Dec 23 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.6-1
+- 17 of 18 semver-compatible updates committed in Cargo.lock
+- lint and 57 tests pass. ureq is held at 3.5.2 on purpose: 3.6.0 either adds aws-lc-rs, aws-lc-sys, c
+- a ready ring patch is in be0f90f
+
 * Sat Dec 19 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.5-1
 - Fix overlapping article rows
 - Fix half-faded rows
