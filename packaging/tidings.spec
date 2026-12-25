@@ -3,7 +3,7 @@ Version:        0.4.6
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
-License:        MIT
+License:        AGPL-3.0-only
 URL:            https://github.com/lacamar/%{name}
 Source0:        %{name}-%{version}.tar.gz
 Source1:        %{name}-%{version}-vendor.tar.gz
