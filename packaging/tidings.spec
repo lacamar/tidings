@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.4.7
+Version:        0.4.8
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,10 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Fri Dec 25 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.8-1
+- Update cc to 1.16.0 and ureq to 3.6.0
+- add direct rustls dependency with ring as the only TLS backend, plus a TLS handshake test
+
 * Fri Dec 25 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.7-1
 - Updated 9 of 10 listed crates in Cargo.lock (ammonia 4.2.7, rustix 1.1.7, uuid 1.30.0, siphasher 1.0
 - owner decision in tidings-n5z. js-sys adds a tokio lock entry that is not built on this target. wind
