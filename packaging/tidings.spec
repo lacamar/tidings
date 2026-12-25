@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.4.6
+Version:        0.4.7
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,10 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Fri Dec 25 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.7-1
+- Updated 9 of 10 listed crates in Cargo.lock (ammonia 4.2.7, rustix 1.1.7, uuid 1.30.0, siphasher 1.0
+- owner decision in tidings-n5z. js-sys adds a tokio lock entry that is not built on this target. wind
+
 * Wed Dec 23 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.6-1
 - 17 of 18 semver-compatible updates committed in Cargo.lock
 - lint and 57 tests pass. ureq is held at 3.5.2 on purpose: 3.6.0 either adds aws-lc-rs, aws-lc-sys, c
