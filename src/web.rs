@@ -1,12 +1,13 @@
 use std::collections::HashSet;
 use std::io::Read;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use feed_rs::model::Feed;
 use kuchikiki::NodeRef;
 use kuchikiki::traits::{NodeIterator, TendrilSink};
 use regex::Regex;
+use ureq::tls::TlsConfig;
 use ureq::{Agent, ResponseExt};
 
 use crate::db::Fetch;
@@ -14,9 +15,17 @@ use crate::text::{escape, plain, text_html};
 
 pub const UA: &str = "Mozilla/5.0 (X11; Linux) Tidings/0.1";
 
+#[allow(deprecated)]
 pub static AGENT: LazyLock<Agent> = LazyLock::new(|| {
     Agent::config_builder()
         .user_agent(UA)
+        .tls_config(
+            TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(Arc::new(
+                    rustls::crypto::ring::default_provider(),
+                ))
+                .build(),
+        )
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(20)))
@@ -763,6 +772,29 @@ mod tests {
 
     fn hl(id: i64, quote: &str, start: i64, note: Option<&str>) -> Highlight {
         (id, quote.into(), start, note.map(Into::into))
+    }
+
+    #[test]
+    fn https_request_starts_tls_handshake() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut record_type = [0];
+            listener
+                .accept()
+                .unwrap()
+                .0
+                .read_exact(&mut record_type)
+                .unwrap();
+            record_type[0]
+        });
+        assert!(
+            AGENT
+                .get(format!("https://127.0.0.1:{port}/"))
+                .call()
+                .is_err()
+        );
+        assert_eq!(server.join().unwrap(), 22);
     }
 
     #[test]
