@@ -369,15 +369,14 @@ pub fn links(html: &str) -> Vec<Link> {
         .collect()
 }
 
-pub fn find(links: &[Link], rel: &str, ty: &Regex) -> Vec<String> {
+pub fn find(links: &[Link], rel: &str, ty: Option<&Regex>) -> Vec<String> {
     links
         .iter()
-        .filter(|l| l.rel.iter().any(|r| r == rel) && ty.is_match(&l.ty))
+        .filter(|l| l.rel.iter().any(|r| r == rel) && ty.is_none_or(|t| t.is_match(&l.ty)))
         .map(|l| l.href.clone())
         .collect()
 }
 
-static ANY: LazyLock<Regex> = LazyLock::new(|| Regex::new("").unwrap());
 static FEED_TYPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(rss|atom)\+xml").unwrap());
 static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+)x").unwrap());
 
@@ -460,7 +459,7 @@ pub fn discover(url: &str) -> Result<(String, Fetch), String> {
         .unwrap_or("")
         .trim_end_matches('/')
         .to_owned();
-    let mut guesses = find(&links(&text), "alternate", &FEED_TYPE);
+    let mut guesses = find(&links(&text), "alternate", Some(&FEED_TYPE));
     guesses.truncate(1);
     if guesses.is_empty() {
         guesses = [format!("{here}/releases.atom")]
@@ -584,7 +583,7 @@ pub fn favicon(site: &str, save: impl Fn(&[u8]) -> bool) -> Result<(), String> {
         .filter(|l| l.rel.iter().any(|r| r == "icon"))
         .collect();
     sized.sort_by_key(|l| -size(l));
-    let hrefs = find(&all, "apple-touch-icon", &ANY)
+    let hrefs = find(&all, "apple-touch-icon", None)
         .into_iter()
         .chain(sized.into_iter().map(|l| l.href.clone()))
         .chain(["/favicon.ico".to_owned()]);
@@ -860,8 +859,8 @@ mod tests {
         let l = links(
             r#"<head><link rel="alternate" type="application/atom+xml" href="/feed"><link rel="Icon" href="/i.png"></head>"#,
         );
-        assert_eq!(find(&l, "alternate", &FEED_TYPE), ["/feed"]);
-        assert_eq!(find(&l, "icon", &ANY), ["/i.png"]);
+        assert_eq!(find(&l, "alternate", Some(&FEED_TYPE)), ["/feed"]);
+        assert_eq!(find(&l, "icon", None), ["/i.png"]);
     }
 
     #[test]
