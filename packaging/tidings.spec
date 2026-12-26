@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.4.9
+Version:        0.4.10
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,10 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Sat Dec 26 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.10-1
+- Cap feed and blocklist downloads at 20 MB in request()
+- larger bodies fail, cached lists stay, pages are still cut at their own limits. Follow-up tidings-01
+
 * Sat Dec 26 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.9-1
 - Keep read undated items while their feed lists them
 - prune them 60 days after the last listing
