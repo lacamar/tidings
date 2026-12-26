@@ -222,6 +222,8 @@ pub struct Page {
     pub charset: Option<String>,
 }
 
+const MAX_BODY: u64 = 20_000_000;
+
 fn request(
     url: &str,
     limit: u64,
@@ -245,7 +247,7 @@ fn request(
     let mut body = Vec::new();
     r.body_mut()
         .with_config()
-        .limit(u64::MAX)
+        .limit(MAX_BODY)
         .reader()
         .take(limit)
         .read_to_end(&mut body)
@@ -767,7 +769,7 @@ pub fn extract(url: &str) -> Result<(String, Option<String>), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn hl(id: i64, quote: &str, start: i64, note: Option<&str>) -> Highlight {
@@ -990,7 +992,7 @@ mod tests {
         assert!(req.headers_ref().unwrap().get("cookie").is_none());
     }
 
-    fn serve() -> String {
+    pub(crate) fn serve() -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let site = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -1011,11 +1013,16 @@ mod tests {
                 } else {
                     "<p>page</p>"
                 };
+                let padding = " ".repeat(match path {
+                    "/large.rss" => 10_000_000,
+                    "/huge" | "/huge.rss" => 20_000_000,
+                    _ => 0,
+                });
                 let _ = std::io::Write::write_all(
                     &mut &stream,
                     format!(
-                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}{padding}",
+                        body.len() + padding.len()
                     )
                     .as_bytes(),
                 );
@@ -1032,6 +1039,15 @@ mod tests {
             get(&format!("{site}/unchanged"), 1000).err().as_deref(),
             Some("HTTP Error 304")
         );
+    }
+
+    #[test]
+    fn rejects_oversized_feeds_and_cuts_oversized_pages() {
+        let site = serve();
+        let feed = |path| fetch_feed(&format!("{site}{path}"), None, None);
+        assert!(feed("/large.rss").is_ok());
+        assert!(feed("/huge.rss").is_err());
+        assert_eq!(get(&format!("{site}/huge"), 1000).unwrap().body.len(), 1000);
     }
 
     const LISTING: &str = r#"<html><head><title>News</title></head><body>

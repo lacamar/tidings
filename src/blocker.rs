@@ -100,10 +100,8 @@ impl Lists {
     }
 }
 
-/// Downloads stale lists, activates them, and returns the cosmetic-filter user script.
-pub fn load(folder: &Path) -> String {
-    let texts: Vec<String> = LISTS
-        .iter()
+fn texts(urls: &[&str], folder: &Path) -> Vec<String> {
+    urls.iter()
         .map(|url| {
             let path = folder.join(url.rsplit('/').next().unwrap());
             let stale = std::fs::metadata(&path)
@@ -118,8 +116,11 @@ pub fn load(folder: &Path) -> String {
                 stale.then(|| crate::web::get(url, u64::MAX).map(|p| p.body)),
             )
         })
-        .collect();
-    let lists = parse_lists(&texts);
+        .collect()
+}
+
+pub fn load(folder: &Path) -> String {
+    let lists = parse_lists(&texts(&LISTS, folder));
     let js = lists.script();
     *ACTIVE.write().unwrap() = Some(lists);
     js
@@ -211,6 +212,18 @@ mod tests {
         assert_eq!(
             read_list("u", &dir.join("missing.txt"), Some(Err("offline".into()))),
             ""
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_oversized_lists() {
+        let dir = std::env::temp_dir().join(format!("tidings-oversized-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let site = crate::web::tests::serve();
+        assert_eq!(
+            texts(&[&format!("{site}/page"), &format!("{site}/huge")], &dir),
+            ["<p>page</p>", ""]
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
