@@ -90,6 +90,8 @@ pub fn open_db(path: &str, rules: Rules) -> rusqlite::Result<Connection> {
         ("items", "prev text"),
         ("items", "remote text"),
         ("items", "dirty integer default 0"),
+        ("feeds", "listed integer"),
+        ("items", "listed integer"),
     ] {
         let _ = db.execute(&format!("alter table {table} add column {col}"), []);
     }
@@ -133,8 +135,9 @@ pub fn open_db(path: &str, rules: Rules) -> rusqlite::Result<Connection> {
 
 pub fn prune(db: &Connection, before: i64) -> rusqlite::Result<usize> {
     db.execute(
-        "delete from items where read and not starred and published < ? and id not in (select item_id from highlights)",
-        [before],
+        "delete from items where read and not starred and published < ?1 and id not in (select item_id from highlights)
+         and (feed_id is null or coalesce(listed, 0) < (select f.listed from feeds f where f.id = items.feed_id) - ?2)",
+        [before, KEEP_DAYS * 86400],
     )
 }
 
@@ -312,8 +315,8 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
     let cutoff = now - KEEP_DAYS * 86400;
     let tx = db.unchecked_transaction()?;
     tx.execute(
-        "update feeds set title = coalesce(?, title), site = coalesce(?, site), etag = ?, modified = ?, fetched = ? where id = ?",
-        params![feed.title.as_ref().map(|t| &t.content), link_of(&feed.links), etag, modified, now, feed_id],
+        "update feeds set title = coalesce(?, title), site = coalesce(?, site), etag = ?, modified = ?, fetched = ?, listed = ? where id = ?",
+        params![feed.title.as_ref().map(|t| &t.content), link_of(&feed.links), etag, modified, now, now, feed_id],
     )?;
     let mut new = Vec::new();
     let mut guids = HashSet::new();
@@ -355,6 +358,12 @@ pub fn store(db: &Connection, feed_id: i64, fetch: &Fetch) -> rusqlite::Result<V
                 media_type
             ],
         )?;
+        if t.is_none() {
+            tx.execute(
+                "update items set listed = ? where feed_id = ? and guid = ?",
+                params![now, feed_id, guid],
+            )?;
+        }
         if inserted == 0 {
             tx.execute(
                 "update items set prev = coalesce(prev, content), content = ?3, title = ?4,
@@ -415,6 +424,33 @@ mod tests {
         )
         .unwrap();
         db.last_insert_rowid()
+    }
+
+    fn pass_days(db: &Connection, days: i64) {
+        db.execute_batch(&format!(
+            "update items set published = published - {days} * 86400, listed = listed - {days} * 86400;
+            update feeds set fetched = fetched - {days} * 86400, listed = listed - {days} * 86400;"
+        ))
+        .unwrap();
+    }
+
+    fn refresh(db: &Connection, fid: i64, fetch: &Fetch) -> usize {
+        let new = store(db, fid, fetch).unwrap().len();
+        prune(db, now() - KEEP_DAYS * 86400).unwrap();
+        new
+    }
+
+    fn read_all(db: &Connection) {
+        db.execute("update items set read = 1", []).unwrap();
+    }
+
+    fn guids(db: &Connection) -> Vec<String> {
+        db.prepare("select guid from items order by guid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
     }
 
     fn stored_content(xml: &str) -> String {
@@ -478,10 +514,69 @@ x</content></entry></feed>"#;
         assert_eq!(store(&db, fid, &page(3)).unwrap().len(), 3);
         assert!(store(&db, fid, &page(3)).unwrap().is_empty());
         assert_eq!(store(&db, fid, &page(4)).unwrap().len(), 1);
+        read_all(&db);
+        pass_days(&db, KEEP_DAYS + 1);
+        assert_eq!(refresh(&db, fid, &page(4)), 0);
+        assert_eq!(refresh(&db, fid, &page(4)), 0);
         let title: String = db
             .query_row("select title from feeds", [], |r| r.get(0))
             .unwrap();
         assert_eq!(title, "x.org");
+    }
+
+    #[test]
+    fn read_undated_items_do_not_return_as_new_while_listed() {
+        let db = mem();
+        let fid = add(&db, "u", None);
+        assert_eq!(refresh(&db, fid, &feed(RSS)), 2);
+        read_all(&db);
+        pass_days(&db, KEEP_DAYS + 1);
+        assert_eq!(refresh(&db, fid, &feed(RSS)), 0);
+        assert_eq!(refresh(&db, fid, &feed(RSS)), 0);
+        assert!(unread_counts(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn not_modified_feed_keeps_undated_items() {
+        let db = mem();
+        let fid = add(&db, "u", None);
+        refresh(&db, fid, &feed(RSS));
+        read_all(&db);
+        pass_days(&db, KEEP_DAYS + 1);
+        refresh(&db, fid, &Fetch::NotModified);
+        assert_eq!(refresh(&db, fid, &feed(RSS)), 0);
+    }
+
+    #[test]
+    fn undated_items_are_pruned_long_after_they_leave_the_feed() {
+        let db = mem();
+        let fid = add(&db, "u", None);
+        let only_b: String = RSS.lines().filter(|l| !l.contains("<guid>a<")).collect();
+        refresh(&db, fid, &feed(RSS));
+        read_all(&db);
+        pass_days(&db, KEEP_DAYS - 1);
+        refresh(&db, fid, &feed(RSS));
+        pass_days(&db, KEEP_DAYS - 1);
+        refresh(&db, fid, &feed(&only_b));
+        assert_eq!(guids(&db), ["a", "b"]);
+        pass_days(&db, 2);
+        refresh(&db, fid, &feed(&only_b));
+        assert_eq!(guids(&db), ["b"]);
+    }
+
+    #[test]
+    fn items_from_older_database_wait_for_a_listing_before_prune() {
+        let db = mem();
+        let fid = add(&db, "u", None);
+        store(&db, fid, &feed(RSS)).unwrap();
+        db.execute_batch(
+            "update items set read = 1, listed = null; update feeds set listed = null;",
+        )
+        .unwrap();
+        pass_days(&db, KEEP_DAYS + 1);
+        refresh(&db, fid, &Fetch::NotModified);
+        assert_eq!(refresh(&db, fid, &feed(RSS)), 0);
+        assert_eq!(guids(&db), ["a", "b"]);
     }
 
     #[test]
@@ -792,19 +887,19 @@ x</content></entry></feed>"#;
     fn prune_keeps_highlighted_items() {
         let db = mem();
         let fid = add(&db, "u", None);
-        store(&db, fid, &feed(RSS)).unwrap();
-        db.execute("update items set read = 1, published = 0", [])
-            .unwrap();
+        let dated = RSS.replace(
+            "<guid>",
+            "<pubDate>Mon, 01 Jan 2001 00:00:00 GMT</pubDate><guid>",
+        );
+        store(&db, fid, &feed(&dated)).unwrap();
+        read_all(&db);
         db.execute(
             "insert into highlights(item_id, quote) select id, 'x' from items where guid = 'a'",
             [],
         )
         .unwrap();
-        assert_eq!(prune(&db, 1).unwrap(), 1);
-        let left: String = db
-            .query_row("select guid from items", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(left, "a");
+        assert_eq!(refresh(&db, fid, &feed(&dated)), 0);
+        assert_eq!(guids(&db), ["a"]);
         db.execute("delete from items", []).unwrap();
         let notes: i64 = db
             .query_row("select count(*) from highlights", [], |r| r.get(0))
@@ -864,6 +959,8 @@ x</content></entry></feed>"#;
             .query_row("select count(*) from items", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 2);
+        db.execute("update items set starred = 0", []).unwrap();
+        assert_eq!(prune(&db, 1).unwrap(), 2);
     }
 
     #[test]
