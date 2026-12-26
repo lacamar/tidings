@@ -1,5 +1,5 @@
 Name:           tidings
-Version:        0.4.8
+Version:        0.4.9
 Release:        1%{?dist}
 Summary:        Feed reader for Linux
 
@@ -54,6 +54,10 @@ cargo test --release --offline --locked
 %systemd_user_preun tidings.service
 
 %changelog
+* Sat Dec 26 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.9-1
+- Keep read undated items while their feed lists them
+- prune them 60 days after the last listing
+
 * Fri Dec 25 2026 Lachlan Marie <lchlnm@pm.me> - 0.4.8-1
 - Update cc to 1.16.0 and ureq to 3.6.0
 - add direct rustls dependency with ring as the only TLS backend, plus a TLS handshake test
